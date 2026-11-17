@@ -178,7 +178,9 @@ async def _exercise_cancelled_database_activation(
     assert manager.switching is False
     assert manager.repository_context is not original_context
     assert manager.config == target
-    assert json.loads(manager.config_path.read_text(encoding="utf-8"))["sqlite_path"] == str(target.sqlite_path)
+    assert json.loads(manager.config_path.read_text(encoding="utf-8"))["sqlite_path"] == str(
+        target.sqlite_path
+    )
     await asyncio.wait_for(manager.enter_request(), timeout=1)
     await manager.leave_request()
 
@@ -202,13 +204,10 @@ def _fail_migration_upgrade(config: object, _revision: str) -> None:
     connection.execute(text("CREATE TABLE migration_failure_marker (id INTEGER)"))
     raise RuntimeError("forced migration failure")
 
+
 # Consolidated from test_database_configuration.py
 # Copyright Â© 2026 Thomas Virdis
 # Licensed under the MIT License.
-
-
-
-
 
 
 ###############################################################################
@@ -284,7 +283,10 @@ def test_database_configuration_persists_and_switch_loads_isolated_settings(
         assert switched_back.status_code == 200, switched_back.text
         assert switched_back.json()["settings"]["log_level"] == "DEBUG"
         assert primary.get("/api/settings").json()["log_level"] == "DEBUG"
-        assert primary.get("/api/settings").json()["runtime_preferences"]["pytorch"] == normalized_preference
+        assert (
+            primary.get("/api/settings").json()["runtime_preferences"]["pytorch"]
+            == normalized_preference
+        )
 
     with TestClient(app_factory(database_path=primary_database)) as restarted:
         restored_settings = restarted.get("/api/settings").json()
@@ -298,6 +300,7 @@ def test_database_configuration_persists_and_switch_loads_isolated_settings(
         "schema_version": 1,
         "sqlite_path": str(primary_database.resolve()),
     }
+
 
 ###############################################################################
 def test_invalid_runtime_preferences_do_not_change_persisted_settings(
@@ -322,11 +325,15 @@ def test_invalid_runtime_preferences_do_not_change_persisted_settings(
     assert invalid.status_code == 422
     assert client.get("/api/settings").json() == initial
 
+
 ###############################################################################
 def test_settings_rejects_retired_database_cors_value_and_cors_patches(
     client: TestClient,
 ) -> None:
-    assert client.patch("/api/settings", json={"cors_origins": "https://ui.example"}).status_code == 422
+    assert (
+        client.patch("/api/settings", json={"cors_origins": "https://ui.example"}).status_code
+        == 422
+    )
     application = cast(FastAPI, client.app)
     context = application.state.repository_context
     with context.new_unit_of_work() as uow:
@@ -343,6 +350,7 @@ def test_settings_rejects_retired_database_cors_value_and_cors_patches(
         assert uow.session is not None
         with pytest.raises(ValidationError, match="cors_origins"):
             ApplicationSettingsRepository(uow.session).get()
+
 
 ###############################################################################
 def test_settings_write_failure_restores_runtime_configuration(
@@ -372,6 +380,7 @@ def test_settings_write_failure_restores_runtime_configuration(
     assert application.state.settings.log_level == "INFO"
     assert application.state.database_configuration.settings.log_level == "INFO"
     assert client.get("/api/settings").json()["log_level"] == "INFO"
+
 
 ###############################################################################
 def test_connection_failure_rolls_back_and_unavailable_database_can_be_repaired(
@@ -427,6 +436,7 @@ def test_connection_failure_rolls_back_and_unavailable_database_can_be_repaired(
         assert repaired.status_code == 200, repaired.text
         assert repair_client.get("/api/settings").status_code == 200
 
+
 ###############################################################################
 def test_selected_database_file_configuration_survives_application_restart(
     tmp_path: Path, app_factory: Callable[..., FastAPI]
@@ -451,6 +461,7 @@ def test_selected_database_file_configuration_survives_application_restart(
             json={"backend": "sqlite", "sqlite_path": str(primary_database)},
         )
         assert restored.status_code == 200, restored.text
+
 
 ###############################################################################
 def test_active_runtime_jobs_block_database_switch(
@@ -478,6 +489,7 @@ def test_active_runtime_jobs_block_database_switch(
         status = client.get("/api/settings/database").json()
         assert status["sqlite_path"] == str(active_database.resolve())
         assert not target_database.exists()
+
 
 ###############################################################################
 def test_switch_gate_drains_requests_and_holds_new_requests_until_activation(
@@ -540,11 +552,14 @@ def test_cancelled_database_activation_completes_consistently(
         release.set()
         manager.dispose()
 
+
 # Consolidated from test_database_contract.py
+
 
 ###############################################################################
 def settings(path: Path) -> DatabaseSettings:
     return DatabaseSettings(sqlite_path=path)
+
 
 ###############################################################################
 def context(path: Path) -> RepositoryContext:
@@ -554,6 +569,7 @@ def context(path: Path) -> RepositoryContext:
         engine=backend.engine,
         session_factory=build_session_factory(backend.engine),
     )
+
 
 ###############################################################################
 def test_sqlite_initialization_is_idempotent_and_enforces_foreign_keys(
@@ -578,6 +594,7 @@ def test_sqlite_initialization_is_idempotent_and_enforces_foreign_keys(
         )
     second.engine.dispose()
 
+
 ###############################################################################
 def test_incompatible_unversioned_database_is_rejected_without_mutation(
     tmp_path: Path,
@@ -596,6 +613,7 @@ def test_incompatible_unversioned_database_is_rejected_without_mutation(
         assert inspect(engine).get_table_names() == ["unversioned"]
     finally:
         engine.dispose()
+
 
 ###############################################################################
 def test_unit_of_work_rolls_back_partial_project(tmp_path: Path) -> None:
@@ -622,6 +640,7 @@ def test_unit_of_work_rolls_back_partial_project(tmp_path: Path) -> None:
             assert uow.projects.get_metadata(project_id) is None
     finally:
         repository.dispose()
+
 
 ###############################################################################
 def test_project_delete_cascades_revision_graph_and_generated_source(
@@ -665,6 +684,7 @@ def test_project_delete_cascades_revision_graph_and_generated_source(
             assert session.scalar(select(GeneratedCodeSnapshotRecord)) is None
     finally:
         repository.dispose()
+
 
 ###############################################################################
 def test_cross_project_edge_reference_is_rejected(tmp_path: Path) -> None:
@@ -736,13 +756,16 @@ def test_cross_project_edge_reference_is_rejected(tmp_path: Path) -> None:
     finally:
         repository.dispose()
 
+
 # Consolidated from test_migrations.py
 
 OLD_HEAD_REVISION = "20261021_drop_write_only_persistence_columns"
 
+
 ###############################################################################
 def _settings(path: Path) -> DatabaseSettings:
     return DatabaseSettings(sqlite_path=path, connect_timeout=10)
+
 
 ###############################################################################
 def test_fresh_baseline_matches_metadata_and_reinitializes_idempotently(
@@ -794,14 +817,14 @@ def test_fresh_baseline_matches_metadata_and_reinitializes_idempotently(
     finally:
         backend.engine.dispose()
 
+
 ###############################################################################
 def test_concurrent_initializers_serialize_on_one_database(tmp_path: Path) -> None:
     path = tmp_path / "concurrent.db"
     barrier = Barrier(2)
     with ThreadPoolExecutor(max_workers=2) as executor:
         futures = [
-            executor.submit(_initialize_database_for_concurrency, path, barrier)
-            for _ in range(2)
+            executor.submit(_initialize_database_for_concurrency, path, barrier) for _ in range(2)
         ]
         results = [future.result() for future in futures]
 
@@ -812,6 +835,7 @@ def test_concurrent_initializers_serialize_on_one_database(tmp_path: Path) -> No
         assert inspect(engine).get_table_names().count("projects") == 1
     finally:
         engine.dispose()
+
 
 ###############################################################################
 def test_failed_migration_rolls_back_and_releases_lock(
@@ -840,6 +864,7 @@ def test_failed_migration_rolls_back_and_releases_lock(
     finally:
         backend.engine.dispose()
 
+
 ###############################################################################
 def test_old_revision_is_rejected_without_mutating_database(tmp_path: Path) -> None:
     path = tmp_path / "old-revision.db"
@@ -854,9 +879,7 @@ def test_old_revision_is_rejected_without_mutating_database(tmp_path: Path) -> N
                 {"revision": OLD_HEAD_REVISION},
             )
             connection.execute(text("CREATE TABLE old_project_data (value TEXT NOT NULL)"))
-            connection.execute(
-                text("INSERT INTO old_project_data (value) VALUES ('preserve')")
-            )
+            connection.execute(text("INSERT INTO old_project_data (value) VALUES ('preserve')"))
 
         with pytest.raises(RuntimeError, match="unknown Alembic revision"):
             initialize_database(_settings(path))
@@ -866,14 +889,17 @@ def test_old_revision_is_rejected_without_mutating_database(tmp_path: Path) -> N
                 "alembic_version",
                 "old_project_data",
             }
-            assert connection.execute(
-                text("SELECT version_num FROM alembic_version")
-            ).scalar_one() == OLD_HEAD_REVISION
-            assert connection.execute(
-                text("SELECT value FROM old_project_data")
-            ).scalar_one() == "preserve"
+            assert (
+                connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+                == OLD_HEAD_REVISION
+            )
+            assert (
+                connection.execute(text("SELECT value FROM old_project_data")).scalar_one()
+                == "preserve"
+            )
     finally:
         engine.dispose()
+
 
 ###############################################################################
 def test_unversioned_database_is_rejected_without_mutating_database(tmp_path: Path) -> None:

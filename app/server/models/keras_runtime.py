@@ -35,6 +35,7 @@ def option(value: Any) -> Any:
 
     return None if value in (None, "", "none") else value
 
+
 ###############################################################################
 def layer_option(
     parameters: dict[str, Any],
@@ -63,6 +64,7 @@ def layer_option(
         )
     return option(fallback)
 
+
 ###############################################################################
 def prepare_runtime(graph: ModelGraph) -> None:
     if graph.model_configuration.keras.random_seed is not None:
@@ -70,6 +72,7 @@ def prepare_runtime(graph: ModelGraph) -> None:
     keras.mixed_precision.set_global_policy(
         "mixed_float16" if graph.model_configuration.keras.mixed_precision else "float32"
     )
+
 
 ###############################################################################
 class PredictionAggregateMetric(keras.metrics.Metric):
@@ -86,9 +89,7 @@ class PredictionAggregateMetric(keras.metrics.Metric):
         self.count = self.add_weight(name="count", initializer="zeros")
 
     # -------------------------------------------------------------------------
-    def update_state(
-        self, y_true: Any, y_pred: Any, sample_weight: Any = None
-    ) -> None:
+    def update_state(self, y_true: Any, y_pred: Any, sample_weight: Any = None) -> None:
         del y_true
         values = keras.ops.cast(y_pred, self.dtype)
         if sample_weight is not None:
@@ -112,6 +113,7 @@ class PredictionAggregateMetric(keras.metrics.Metric):
         )
         return {**get_base_config(), "mode": self.mode}
 
+
 ###############################################################################
 def _output_names(graph: ModelGraph) -> list[tuple[str, set[str]]]:
     return [
@@ -122,6 +124,7 @@ def _output_names(graph: ModelGraph) -> list[tuple[str, set[str]]]:
         for output in resolved_outputs(graph, get_node_catalog())
         if output.node is not None
     ]
+
 
 ###############################################################################
 def _configured_values(
@@ -143,6 +146,7 @@ def _configured_values(
         resolved[output_name] = value
     return resolved
 
+
 ###############################################################################
 def _compile_value(values: dict[str, Any], output_count: int) -> Any:
     if not values:
@@ -151,8 +155,11 @@ def _compile_value(values: dict[str, Any], output_count: int) -> Any:
         return next(iter(values.values()))
     return list(values.values())
 
+
 ###############################################################################
-def _catalog_option(category: str, identifier: str, catalog: CompilationCatalog) -> CompilationOption:
+def _catalog_option(
+    category: str, identifier: str, catalog: CompilationCatalog
+) -> CompilationOption:
     options = getattr(catalog, category)
     option = next((item for item in options if item.id == identifier), None)
     if option is None:
@@ -161,6 +168,7 @@ def _catalog_option(category: str, identifier: str, catalog: CompilationCatalog)
     if implementation is None or not implementation.supported:
         raise ValueError(f"No Keras implementation registered for {category}.{identifier}")
     return option
+
 
 ###############################################################################
 def _optimizer(value: CompilationObject, catalog: CompilationCatalog) -> Any:
@@ -174,6 +182,7 @@ def _optimizer(value: CompilationObject, catalog: CompilationCatalog) -> Any:
         if key in accepted_parameters
     }
     return optimizer_type(**kwargs)
+
 
 ###############################################################################
 class _CustomFormula:
@@ -204,10 +213,9 @@ def _custom_formula(option: CompilationOption) -> Any:
 
     return _CustomFormula(tree, operations, option.id)
 
+
 ###############################################################################
-def _compile_option(
-    category: str, value: CompilationObject, catalog: CompilationCatalog
-) -> Any:
+def _compile_option(category: str, value: CompilationObject, catalog: CompilationCatalog) -> Any:
     option = _catalog_option(category, value.id, catalog)
     if option.origin == "custom":
         return _custom_formula(option)
@@ -228,8 +236,11 @@ def _compile_option(
     }
     return factory(**kwargs)
 
+
 ###############################################################################
-def _resolve_compilation_values(values: dict[str, Any], category: str, catalog: CompilationCatalog) -> dict[str, Any]:
+def _resolve_compilation_values(
+    values: dict[str, Any], category: str, catalog: CompilationCatalog
+) -> dict[str, Any]:
     return {
         output_id: (
             _compile_option(category, value, catalog)
@@ -241,8 +252,11 @@ def _resolve_compilation_values(values: dict[str, Any], category: str, catalog: 
         for output_id, value in values.items()
     }
 
+
 ###############################################################################
-def compile_model(model: Any, graph: ModelGraph, *, compilation_catalog: CompilationCatalog | None = None) -> Any:
+def compile_model(
+    model: Any, graph: ModelGraph, *, compilation_catalog: CompilationCatalog | None = None
+) -> Any:
     compilation_catalog = compilation_catalog or get_compilation_catalog()
     configuration = graph.model_configuration.keras
     compilation = configuration.compilation

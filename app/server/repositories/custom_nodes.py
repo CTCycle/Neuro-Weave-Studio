@@ -49,9 +49,9 @@ class CustomNodeDefinitionRecord(Base):
         Index("ix_custom_node_definitions_category", "category"),
     )
 
+
 ###############################################################################
 class CustomNodeRepository:
-
     # -------------------------------------------------------------------------
     def __init__(self, session: Session) -> None:
         self._session = session

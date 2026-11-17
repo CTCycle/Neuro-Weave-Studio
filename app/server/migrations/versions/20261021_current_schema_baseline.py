@@ -41,9 +41,7 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "length(trim(formula_latex)) > 0", name="ck_custom_metric_definitions_formula"
         ),
-        sa.CheckConstraint(
-            "length(trim(label)) > 0", name="ck_custom_metric_definitions_label"
-        ),
+        sa.CheckConstraint("length(trim(label)) > 0", name="ck_custom_metric_definitions_label"),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint(
             "kind", "normalized_label", name="uq_custom_metric_definitions_kind_label"
@@ -183,9 +181,7 @@ def upgrade() -> None:
             sa.Boolean(create_constraint=True, name="ck_project_nodes_locked"),
             nullable=False,
         ),
-        sa.CheckConstraint(
-            "definition_version >= 1", name="ck_project_nodes_definition_version"
-        ),
+        sa.CheckConstraint("definition_version >= 1", name="ck_project_nodes_definition_version"),
         sa.CheckConstraint("length(trim(node_id)) > 0", name="ck_project_nodes_id_nonempty"),
         sa.CheckConstraint("ordinal >= 0", name="ck_project_nodes_ordinal"),
         sa.CheckConstraint(
@@ -237,9 +233,7 @@ def upgrade() -> None:
             name="fk_generated_code_snapshots_revision",
             ondelete="CASCADE",
         ),
-        sa.PrimaryKeyConstraint(
-            "project_id", "revision", name="pk_generated_code_snapshots"
-        ),
+        sa.PrimaryKeyConstraint("project_id", "revision", name="pk_generated_code_snapshots"),
     )
     op.create_index(
         "ix_generated_code_snapshots_project",
@@ -258,7 +252,9 @@ def upgrade() -> None:
         sa.Column("target_port_id", sa.String(length=120), nullable=False),
         sa.CheckConstraint("length(trim(edge_id)) > 0", name="ck_project_edges_id_nonempty"),
         sa.CheckConstraint("ordinal >= 0", name="ck_project_edges_ordinal"),
-        sa.CheckConstraint("source_node_id <> target_node_id", name="ck_project_edges_no_self_edge"),
+        sa.CheckConstraint(
+            "source_node_id <> target_node_id", name="ck_project_edges_no_self_edge"
+        ),
         sa.ForeignKeyConstraint(
             ["project_id", "source_node_id"],
             ["project_nodes.project_id", "project_nodes.node_id"],

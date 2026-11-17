@@ -11,6 +11,7 @@ from services.filesystem_service import FilesystemService
 
 router = APIRouter(prefix="/api/filesystem", tags=["filesystem"])
 
+
 ###############################################################################
 @router.get("/browse", response_model=FilesystemBrowseResponse)
 def browse_filesystem(
@@ -19,9 +20,7 @@ def browse_filesystem(
     extensions: str = Query(default=""),
     service: FilesystemService = Depends(get_filesystem_service),
 ) -> FilesystemBrowseResponse:
-    normalized_extensions = tuple(
-        item.strip() for item in extensions.split(",") if item.strip()
-    )
+    normalized_extensions = tuple(item.strip() for item in extensions.split(",") if item.strip())
     try:
         return service.browse(
             path,

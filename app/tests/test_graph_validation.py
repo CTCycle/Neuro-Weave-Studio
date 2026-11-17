@@ -15,6 +15,7 @@ from validation.shape_inference import infer_shapes
 
 # Consolidated from test_validation.py
 
+
 ###############################################################################
 def make_node(
     node_id: str,
@@ -27,6 +28,7 @@ def make_node(
         position=Position(x=0, y=0),
         parameters=parameters or {},
     )
+
 
 ###############################################################################
 def two_input_graph(
@@ -66,6 +68,7 @@ def two_input_graph(
             ),
         ],
     )
+
 
 ###############################################################################
 def attention_graph(
@@ -135,6 +138,7 @@ def attention_graph(
     )
     return ModelGraph(nodes=nodes, edges=edges)
 
+
 ###############################################################################
 @pytest.mark.parametrize(
     ("definition_id", "include_context", "parameters", "expected_shape", "expected_count"),
@@ -192,6 +196,7 @@ def test_attention_primitives_infer_shapes_and_bias_aware_parameter_counts(
     assert summary.parameter_count == expected_count
     assert result.total_parameters == expected_count
 
+
 ###############################################################################
 def test_attention_primitive_rejects_layers_above_one() -> None:
     result = ValidationService(get_node_catalog()).validate(
@@ -206,6 +211,7 @@ def test_attention_primitive_rejects_layers_above_one() -> None:
         for item in result.diagnostics
     )
 
+
 ###############################################################################
 def test_attention_primitive_rejects_non_rank_three_query() -> None:
     result = ValidationService(get_node_catalog()).validate(
@@ -219,6 +225,7 @@ def test_attention_primitive_rejects_non_rank_three_query() -> None:
         "Attention requires rank 3: batch, sequence, embedding" in item.message
         for item in result.diagnostics
     )
+
 
 ###############################################################################
 @pytest.mark.parametrize("output_shape", [[], [0], [-1]])
@@ -245,6 +252,7 @@ def test_attention_primitive_rejects_empty_or_non_positive_output_shape(
     )
     assert result.shape_summaries == []
 
+
 ###############################################################################
 def test_cross_attention_requires_explicit_context_input() -> None:
     result = ValidationService(get_node_catalog()).validate(
@@ -261,6 +269,7 @@ def test_cross_attention_requires_explicit_context_input() -> None:
         for item in result.diagnostics
     )
 
+
 ###############################################################################
 def test_native_attention_rejects_nonzero_dropout_instead_of_dropping_it() -> None:
     result = ValidationService(get_node_catalog()).validate(
@@ -274,6 +283,7 @@ def test_native_attention_rejects_nonzero_dropout_instead_of_dropping_it() -> No
         item.code == "unsupported_parameter_option" and item.parameter_id == "dropout"
         for item in result.diagnostics
     )
+
 
 ###############################################################################
 def test_valid_mlp_propagates_shapes_and_counts_parameters() -> None:
@@ -319,6 +329,7 @@ def test_valid_mlp_propagates_shapes_and_counts_parameters() -> None:
     assert result.total_parameters == 63
     dense = next(item for item in result.shape_summaries if item.node_id == "dense")
     assert dense.outputs["output"].shape == [None, 3]
+
 
 ###############################################################################
 @pytest.mark.parametrize(
@@ -384,6 +395,7 @@ def test_dedicated_recurrent_nodes_use_their_declared_cell_for_parameter_counts(
     recurrent = next(item for item in result.shape_summaries if item.node_id == "recurrent")
     assert recurrent.parameter_count == expected_parameter_count
 
+
 ###############################################################################
 @pytest.mark.parametrize(
     ("merge_mode", "expected_shape"),
@@ -438,6 +450,7 @@ def test_bidirectional_recurrent_merge_modes_infer_shapes_and_parameters(
     assert recurrent.parameter_count == 256
     assert recurrent.outputs["output"].shape == expected_shape
 
+
 ###############################################################################
 def test_recurrent_stack_rejects_non_positive_layer_count() -> None:
     graph = ModelGraph(
@@ -476,10 +489,10 @@ def test_recurrent_stack_rejects_non_positive_layer_count() -> None:
 
     assert not result.valid
     assert any(
-        item.code == "shape_inference_failed"
-        and "layers must be positive" in item.message
+        item.code == "shape_inference_failed" and "layers must be positive" in item.message
         for item in result.diagnostics
     )
+
 
 ###############################################################################
 def test_cycle_is_reported_as_error() -> None:
@@ -538,6 +551,7 @@ def test_cycle_is_reported_as_error() -> None:
         for item in result.diagnostics
     )
 
+
 ###############################################################################
 def test_unsafe_math_expression_is_rejected() -> None:
     graph = ModelGraph(
@@ -581,6 +595,7 @@ def test_unsafe_math_expression_is_rejected() -> None:
     assert not result.valid
     assert any(item.code == "unsafe_expression" for item in result.diagnostics)
 
+
 ###############################################################################
 def test_matmul_requires_batch_first_matrix_tensors() -> None:
     graph = ModelGraph(
@@ -623,10 +638,10 @@ def test_matmul_requires_batch_first_matrix_tensors() -> None:
 
     assert not result.valid
     assert any(
-        item.code == "shape_inference_failed"
-        and "rank-3 or higher batch-first" in item.message
+        item.code == "shape_inference_failed" and "rank-3 or higher batch-first" in item.message
         for item in result.diagnostics
     )
+
 
 ###############################################################################
 def test_binary_merge_preserves_shared_tensor_list_connection_order() -> None:
@@ -671,6 +686,7 @@ def test_binary_merge_preserves_shared_tensor_list_connection_order() -> None:
     assert result.valid
     summary = next(item for item in result.shape_summaries if item.node_id == "matmul")
     assert summary.outputs["output"].shape == [None, 2, 4]
+
 
 ###############################################################################
 def _declared_parameter_contract_graph(parameters: dict[str, object]) -> ModelGraph:
@@ -726,6 +742,7 @@ def test_declared_parameter_contract_rejects_null_and_unknown_values() -> None:
         for item in unknown_result.diagnostics
     )
 
+
 ###############################################################################
 def test_nullable_optional_parameter_null_is_treated_as_unset() -> None:
     graph = ModelGraph(
@@ -765,6 +782,7 @@ def test_nullable_optional_parameter_null_is_treated_as_unset() -> None:
     assert result.valid
     assert not any(item.parameter_id == "dtype" for item in result.diagnostics)
 
+
 ###############################################################################
 def test_native_backend_rejects_parameter_values_without_verified_mapping() -> None:
     graph = ModelGraph(
@@ -772,7 +790,7 @@ def test_native_backend_rejects_parameter_values_without_verified_mapping() -> N
             make_node(
                 "input",
                 "input.tabular",
-                    {"shape": [4], "dtype": "float32"},
+                {"shape": [4], "dtype": "float32"},
             ),
             make_node(
                 "dense",
@@ -811,17 +829,18 @@ def test_native_backend_rejects_parameter_values_without_verified_mapping() -> N
         for item in result.diagnostics
     )
 
+
 ###############################################################################
 def test_merge_contracts_reject_incompatible_tensor_inputs() -> None:
     dtype_mismatch = two_input_graph(
         "merge.add",
-                {"shape": [4], "dtype": "float32"},
-                {"shape": [4], "dtype": "int32"},
+        {"shape": [4], "dtype": "float32"},
+        {"shape": [4], "dtype": "int32"},
     )
     dimension_mismatch = two_input_graph(
         "merge.concatenate",
-                {"shape": [8, 16], "dtype": "float32"},
-                {"shape": [9, 17], "dtype": "float32"},
+        {"shape": [8, 16], "dtype": "float32"},
+        {"shape": [9, 17], "dtype": "float32"},
         {"axis": -1},
     )
 
@@ -841,6 +860,7 @@ def test_merge_contracts_reject_incompatible_tensor_inputs() -> None:
     assert not dimension_result.valid
     assert any("non-concatenated" in item.message for item in dimension_result.diagnostics)
 
+
 ###############################################################################
 def test_residual_and_concatenate_branches_propagate_shapes() -> None:
     residual = ModelGraph(
@@ -852,11 +872,41 @@ def test_residual_and_concatenate_branches_propagate_shapes() -> None:
             make_node("output", "output.regression"),
         ],
         edges=[
-            EdgeInstance(id="input-left", source_node_id="input", source_port_id="output", target_node_id="left", target_port_id="input"),
-            EdgeInstance(id="input-right", source_node_id="input", source_port_id="output", target_node_id="right", target_port_id="input"),
-            EdgeInstance(id="left-merge", source_node_id="left", source_port_id="output", target_node_id="merge", target_port_id="inputs"),
-            EdgeInstance(id="right-merge", source_node_id="right", source_port_id="output", target_node_id="merge", target_port_id="inputs"),
-            EdgeInstance(id="merge-output", source_node_id="merge", source_port_id="output", target_node_id="output", target_port_id="input"),
+            EdgeInstance(
+                id="input-left",
+                source_node_id="input",
+                source_port_id="output",
+                target_node_id="left",
+                target_port_id="input",
+            ),
+            EdgeInstance(
+                id="input-right",
+                source_node_id="input",
+                source_port_id="output",
+                target_node_id="right",
+                target_port_id="input",
+            ),
+            EdgeInstance(
+                id="left-merge",
+                source_node_id="left",
+                source_port_id="output",
+                target_node_id="merge",
+                target_port_id="inputs",
+            ),
+            EdgeInstance(
+                id="right-merge",
+                source_node_id="right",
+                source_port_id="output",
+                target_node_id="merge",
+                target_port_id="inputs",
+            ),
+            EdgeInstance(
+                id="merge-output",
+                source_node_id="merge",
+                source_port_id="output",
+                target_node_id="output",
+                target_port_id="input",
+            ),
         ],
     )
     concatenate = ModelGraph(
@@ -867,9 +917,27 @@ def test_residual_and_concatenate_branches_propagate_shapes() -> None:
             make_node("output", "output.regression"),
         ],
         edges=[
-            EdgeInstance(id="left", source_node_id="left-input", source_port_id="output", target_node_id="merge", target_port_id="inputs"),
-            EdgeInstance(id="right", source_node_id="right-input", source_port_id="output", target_node_id="merge", target_port_id="inputs"),
-            EdgeInstance(id="output", source_node_id="merge", source_port_id="output", target_node_id="output", target_port_id="input"),
+            EdgeInstance(
+                id="left",
+                source_node_id="left-input",
+                source_port_id="output",
+                target_node_id="merge",
+                target_port_id="inputs",
+            ),
+            EdgeInstance(
+                id="right",
+                source_node_id="right-input",
+                source_port_id="output",
+                target_node_id="merge",
+                target_port_id="inputs",
+            ),
+            EdgeInstance(
+                id="output",
+                source_node_id="merge",
+                source_port_id="output",
+                target_node_id="output",
+                target_port_id="input",
+            ),
         ],
     )
 
@@ -878,9 +946,14 @@ def test_residual_and_concatenate_branches_propagate_shapes() -> None:
     concatenate_result = service.validate(concatenate, ExecutionBackend.PYTORCH, True)
 
     assert residual_result.valid
-    assert next(item for item in residual_result.shape_summaries if item.node_id == "merge").outputs["output"].shape == [None, 8]
+    assert next(
+        item for item in residual_result.shape_summaries if item.node_id == "merge"
+    ).outputs["output"].shape == [None, 8]
     assert concatenate_result.valid
-    assert next(item for item in concatenate_result.shape_summaries if item.node_id == "merge").outputs["output"].shape == [None, 8, 25]
+    assert next(
+        item for item in concatenate_result.shape_summaries if item.node_id == "merge"
+    ).outputs["output"].shape == [None, 8, 25]
+
 
 ###############################################################################
 def test_reshape_rejects_impossible_target_and_identifies_cause() -> None:
@@ -891,8 +964,20 @@ def test_reshape_rejects_impossible_target_and_identifies_cause() -> None:
             make_node("output", "output.regression"),
         ],
         edges=[
-            EdgeInstance(id="e1", source_node_id="input", source_port_id="output", target_node_id="reshape", target_port_id="input"),
-            EdgeInstance(id="e2", source_node_id="reshape", source_port_id="output", target_node_id="output", target_port_id="input"),
+            EdgeInstance(
+                id="e1",
+                source_node_id="input",
+                source_port_id="output",
+                target_node_id="reshape",
+                target_port_id="input",
+            ),
+            EdgeInstance(
+                id="e2",
+                source_node_id="reshape",
+                source_port_id="output",
+                target_node_id="output",
+                target_port_id="input",
+            ),
         ],
     )
 
@@ -906,8 +991,11 @@ def test_reshape_rejects_impossible_target_and_identifies_cause() -> None:
     assert not result.valid
     assert diagnostic.node_id == "reshape"
     assert diagnostic.parameter_id == "target_shape"
-    assert diagnostic.details["reason"] == "target_shape is incompatible with the input element count"
+    assert (
+        diagnostic.details["reason"] == "target_shape is incompatible with the input element count"
+    )
     assert "reshape" in diagnostic.message.lower()
+
 
 ###############################################################################
 def test_repeat_vector_shape_matches_native_and_keras_semantics() -> None:
@@ -918,8 +1006,20 @@ def test_repeat_vector_shape_matches_native_and_keras_semantics() -> None:
             make_node("output", "output.regression"),
         ],
         edges=[
-            EdgeInstance(id="e1", source_node_id="input", source_port_id="output", target_node_id="repeat", target_port_id="input"),
-            EdgeInstance(id="e2", source_node_id="repeat", source_port_id="output", target_node_id="output", target_port_id="input"),
+            EdgeInstance(
+                id="e1",
+                source_node_id="input",
+                source_port_id="output",
+                target_node_id="repeat",
+                target_port_id="input",
+            ),
+            EdgeInstance(
+                id="e2",
+                source_node_id="repeat",
+                source_port_id="output",
+                target_node_id="output",
+                target_port_id="input",
+            ),
         ],
     )
 
@@ -933,6 +1033,7 @@ def test_repeat_vector_shape_matches_native_and_keras_semantics() -> None:
     summary = next(item for item in result.shape_summaries if item.node_id == "repeat")
     assert summary.outputs["output"].shape == [None, 3, 4]
 
+
 ###############################################################################
 def test_shape_summaries_recompute_after_an_upstream_parameter_change() -> None:
     graph = ModelGraph(
@@ -942,8 +1043,20 @@ def test_shape_summaries_recompute_after_an_upstream_parameter_change() -> None:
             make_node("output", "output.regression"),
         ],
         edges=[
-            EdgeInstance(id="e1", source_node_id="input", source_port_id="output", target_node_id="dense", target_port_id="input"),
-            EdgeInstance(id="e2", source_node_id="dense", source_port_id="output", target_node_id="output", target_port_id="input"),
+            EdgeInstance(
+                id="e1",
+                source_node_id="input",
+                source_port_id="output",
+                target_node_id="dense",
+                target_port_id="input",
+            ),
+            EdgeInstance(
+                id="e2",
+                source_node_id="dense",
+                source_port_id="output",
+                target_node_id="output",
+                target_port_id="input",
+            ),
         ],
     )
     service = ValidationService(get_node_catalog())
@@ -951,8 +1064,13 @@ def test_shape_summaries_recompute_after_an_upstream_parameter_change() -> None:
     graph.nodes[1].parameters["units"] = 7
     updated = service.validate(graph, ExecutionBackend.PYTORCH, True)
 
-    assert next(item for item in initial.shape_summaries if item.node_id == "dense").outputs["output"].shape == [None, 3]
-    assert next(item for item in updated.shape_summaries if item.node_id == "dense").outputs["output"].shape == [None, 7]
+    assert next(item for item in initial.shape_summaries if item.node_id == "dense").outputs[
+        "output"
+    ].shape == [None, 3]
+    assert next(item for item in updated.shape_summaries if item.node_id == "dense").outputs[
+        "output"
+    ].shape == [None, 7]
+
 
 ###############################################################################
 def test_convolution_rejects_stride_and_dilation_combination() -> None:
@@ -1002,6 +1120,7 @@ def test_convolution_rejects_stride_and_dilation_combination() -> None:
     assert not result.valid
     assert any("strides > 1" in item.message for item in result.diagnostics)
 
+
 ###############################################################################
 def test_unreachable_model_input_is_rejected() -> None:
     graph = ModelGraph(
@@ -1049,6 +1168,7 @@ def test_unreachable_model_input_is_rejected() -> None:
         for item in result.diagnostics
     )
 
+
 ###############################################################################
 def test_transposed_convolution_uses_declared_dimension_parameter() -> None:
     graph = ModelGraph(
@@ -1094,6 +1214,7 @@ def test_transposed_convolution_uses_declared_dimension_parameter() -> None:
 
     assert transposed.outputs["output"].shape == [None, 10, 4]
 
+
 ###############################################################################
 def test_terminal_operation_is_inferred_as_output_without_output_adapter() -> None:
     graph = ModelGraph(
@@ -1124,6 +1245,7 @@ def test_terminal_operation_is_inferred_as_output_without_output_adapter() -> No
         ("prediction", "output")
     ]
     assert result.model_type.kind == "binary_classification"
+
 
 ###############################################################################
 def test_explicit_output_bindings_support_multiple_inputs_and_outputs() -> None:
@@ -1167,6 +1289,7 @@ def test_explicit_output_bindings_support_multiple_inputs_and_outputs() -> None:
     assert {item.node_id for item in result.effective_outputs} == {"left_head", "right_head"}
     assert result.model_type.kind == "multi_output"
 
+
 ###############################################################################
 def test_recurrent_return_state_ports_are_conditional_and_shape_propagated() -> None:
     graph = ModelGraph(
@@ -1196,10 +1319,11 @@ def test_recurrent_return_state_ports_are_conditional_and_shape_propagated() -> 
     assert summary.outputs["output"].shape == [None, 4]
     assert summary.outputs["hidden_state"].shape == [None, 4]
     assert summary.outputs["cell_state"].shape == [None, 4]
-    assert {
-        (item.node_id, item.port_id)
-        for item in result.effective_outputs
-    } == {("lstm", "output"), ("lstm", "hidden_state"), ("lstm", "cell_state")}
+    assert {(item.node_id, item.port_id) for item in result.effective_outputs} == {
+        ("lstm", "output"),
+        ("lstm", "hidden_state"),
+        ("lstm", "cell_state"),
+    }
 
     disabled = graph.model_copy(deep=True)
     disabled.nodes[1].parameters["return_state"] = False
@@ -1211,6 +1335,7 @@ def test_recurrent_return_state_ports_are_conditional_and_shape_propagated() -> 
     )
     assert not disabled_result.valid
     assert any(item.code == "disabled_output_port" for item in disabled_result.diagnostics)
+
 
 # Consolidated from test_connection_validation.py
 
@@ -1228,6 +1353,7 @@ def _test_connection_validation_make_node(
         parameters=parameters or {},
     )
 
+
 ###############################################################################
 def proposed_edge(
     source_node_id: str,
@@ -1244,6 +1370,7 @@ def proposed_edge(
         target_port_id=target_port_id,
     )
 
+
 ###############################################################################
 def validate_connection(graph: ModelGraph, edge: EdgeInstance) -> ConnectionValidationResult:
     return ValidationService(get_node_catalog()).validate_connection(
@@ -1252,6 +1379,7 @@ def validate_connection(graph: ModelGraph, edge: EdgeInstance) -> ConnectionVali
         ExecutionBackend.PYTORCH,
         True,
     )
+
 
 ###############################################################################
 def test_connection_validation_allows_incomplete_draft_edges() -> None:
@@ -1267,11 +1395,14 @@ def test_connection_validation_allows_incomplete_draft_edges() -> None:
     assert result.valid
     assert not any(item.severity == DiagnosticSeverity.ERROR for item in result.diagnostics)
 
+
 ###############################################################################
 def test_connection_validation_allows_first_edge_to_typed_binary_operation() -> None:
     graph = ModelGraph(
         nodes=[
-            _test_connection_validation_make_node("input", "input.tensor", {"shape": [4], "dtype": "float32"}),
+            _test_connection_validation_make_node(
+                "input", "input.tensor", {"shape": [4], "dtype": "float32"}
+            ),
             _test_connection_validation_make_node("add", "math.add"),
         ]
     )
@@ -1280,6 +1411,7 @@ def test_connection_validation_allows_first_edge_to_typed_binary_operation() -> 
 
     assert result.valid
     assert not any(item.severity == DiagnosticSeverity.ERROR for item in result.diagnostics)
+
 
 ###############################################################################
 def test_connection_validation_reports_expected_and_received_rank() -> None:
@@ -1299,6 +1431,7 @@ def test_connection_validation_reports_expected_and_received_rank() -> None:
     assert diagnostic.details["expected_rank"] == 4
     assert diagnostic.details["received_rank"] == 2
     assert diagnostic.details["received_shape"] == [None, 8]
+
 
 ###############################################################################
 def test_connection_validation_rejects_duplicate_and_cycle_edges() -> None:
@@ -1338,6 +1471,7 @@ def test_connection_validation_rejects_duplicate_and_cycle_edges() -> None:
     assert not cycle.valid
     assert any(item.code == "cycle_detected" for item in cycle.diagnostics)
 
+
 ###############################################################################
 def test_connection_validation_rejects_incompatible_merge_shape() -> None:
     graph = ModelGraph(
@@ -1370,6 +1504,7 @@ def test_connection_validation_rejects_incompatible_merge_shape() -> None:
     assert diagnostic.edge_id == "candidate"
     assert diagnostic.details["received_shape"] == [None, 6]
 
+
 ###############################################################################
 def test_connection_validation_rejects_dangling_endpoints() -> None:
     graph = ModelGraph(
@@ -1394,7 +1529,9 @@ def test_connection_validation_rejects_dangling_endpoints() -> None:
             for item in result.diagnostics
         )
 
+
 # Consolidated from test_connection_profile_validation.py
+
 
 ###############################################################################
 def _test_connection_profile_validation_make_node(
@@ -1409,17 +1546,23 @@ def _test_connection_profile_validation_make_node(
         parameters=parameters or {},
     )
 
+
 ###############################################################################
 def make_service() -> ConnectionValidationService:
     catalog = get_node_catalog()
     return ConnectionValidationService(catalog, ValidationService(catalog))
 
+
 ###############################################################################
 def test_proposed_edge_respects_execution_profile() -> None:
     graph = ModelGraph(
         nodes=[
-            _test_connection_profile_validation_make_node("input", "input.sequence", {"shape": [12, 8]}),
-            _test_connection_profile_validation_make_node("rnn", "recurrent.simple_rnn", {"units": 4}),
+            _test_connection_profile_validation_make_node(
+                "input", "input.sequence", {"shape": [12, 8]}
+            ),
+            _test_connection_profile_validation_make_node(
+                "rnn", "recurrent.simple_rnn", {"units": 4}
+            ),
         ]
     )
     connection = EdgeInstance(

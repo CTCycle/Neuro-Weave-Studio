@@ -14,6 +14,7 @@ class FilesystemEntry(BaseModel):
     size_bytes: int | None = Field(default=None, ge=0)
     suffix: str | None = None
 
+
 ###############################################################################
 class FilesystemBrowseResponse(BaseModel):
     current_path: str

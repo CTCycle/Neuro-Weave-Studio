@@ -23,26 +23,25 @@ from repositories.models import CustomMetricDefinitionRecord
 
 ###############################################################################
 class MetricDefinitionConflictError(ValueError):
-
     # -------------------------------------------------------------------------
     def __init__(self, message: str, *, usages: list[MetricUsageResponse] | None = None) -> None:
         super().__init__(message)
         self.usages = usages or []
 
+
 ###############################################################################
 class MetricService:
-
     # -------------------------------------------------------------------------
-    def __init__(self, uow_factory: UnitOfWorkFactory, catalog_provider: CompilationCatalogProvider) -> None:
+    def __init__(
+        self, uow_factory: UnitOfWorkFactory, catalog_provider: CompilationCatalogProvider
+    ) -> None:
         self._uow_factory = uow_factory
         self._catalog_provider = catalog_provider
 
     # -------------------------------------------------------------------------
     def list(self) -> MetricCatalogResponse:
         catalog = self._catalog_provider.get()
-        definitions = [
-            self._from_option("metric", option) for option in catalog.metrics
-        ] + [
+        definitions = [self._from_option("metric", option) for option in catalog.metrics] + [
             self._from_option("loss", option) for option in catalog.losses
         ]
         return MetricCatalogResponse(definitions=definitions)
@@ -123,7 +122,9 @@ class MetricService:
 
     # -------------------------------------------------------------------------
     @staticmethod
-    def _label_taken(uow: UnitOfWorkProtocol, kind: str, normalized: str, exclude_id: str | None = None) -> bool:
+    def _label_taken(
+        uow: UnitOfWorkProtocol, kind: str, normalized: str, exclude_id: str | None = None
+    ) -> bool:
         return any(
             item.kind == kind and item.normalized_label == normalized and item.id != exclude_id
             for item in uow.metrics.list_all()
@@ -182,9 +183,11 @@ class MetricService:
             for option in (*catalog.metrics, *catalog.losses)
         )
 
+
 ###############################################################################
 def _normalized_label(value: str) -> str:
     return " ".join(value.casefold().split())
+
 
 ###############################################################################
 def _parse(formula: str):
@@ -193,12 +196,11 @@ def _parse(formula: str):
     except MetricFormulaError:
         raise
 
+
 ###############################################################################
 def _capabilities(parsed: object) -> dict[str, bool]:
-    return {
-        backend: _can_emit(parsed, backend)
-        for backend in ("keras", "pytorch")
-    }
+    return {backend: _can_emit(parsed, backend) for backend in ("keras", "pytorch")}
+
 
 ###############################################################################
 def _can_emit(parsed: object, backend: str) -> bool:

@@ -16,9 +16,11 @@ from urllib.request import Request, urlopen
 class HuggingFaceReferenceError(ValueError):
     pass
 
+
 ###############################################################################
 class HuggingFaceUnavailableError(RuntimeError):
     pass
+
 
 ###############################################################################
 @dataclass(frozen=True, slots=True)
@@ -27,9 +29,9 @@ class HuggingFaceRepositoryMetadata:
     library_name: str | None
     pipeline_tag: str | None
 
+
 ###############################################################################
 class HuggingFaceRepositoryService:
-
     # -------------------------------------------------------------------------
     def __init__(self, timeout_seconds: float = 6.0) -> None:
         self._timeout_seconds = timeout_seconds

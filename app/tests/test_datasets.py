@@ -21,21 +21,22 @@ from services.filesystem_service import MAX_DIRECTORY_ENTRIES, FilesystemService
 
 # Consolidated from test_datasets.py
 
+
 ###############################################################################
 class _PyArrowModule(Protocol):
-
     # -------------------------------------------------------------------------
     def table(self, data: object) -> object: ...
 
+
 ###############################################################################
 class _ParquetModule(Protocol):
-
     # -------------------------------------------------------------------------
     def write_table(self, table: object, where: Path) -> None: ...
 
 
 pa = cast(_PyArrowModule, import_module("pyarrow"))
 parquet = cast(_ParquetModule, import_module("pyarrow.parquet"))
+
 
 ###############################################################################
 def _table_source(path: Path, source_id: str = "table") -> dict[str, object]:
@@ -48,6 +49,7 @@ def _table_source(path: Path, source_id: str = "table") -> dict[str, object]:
         "delimiter": ",",
     }
 
+
 ###############################################################################
 def _tabular_payload(path: Path, *, subset: dict[str, object] | None = None) -> dict[str, object]:
     return {
@@ -55,9 +57,7 @@ def _tabular_payload(path: Path, *, subset: dict[str, object] | None = None) -> 
         "dataset_type": "tabular",
         "sources": [_table_source(path)],
         "input_definition": {
-            "bindings": [
-                {"type": "columns", "source_id": "table", "columns": ["age", "weight"]}
-            ]
+            "bindings": [{"type": "columns", "source_id": "table", "columns": ["age", "weight"]}]
         },
         "output_definition": {
             "bindings": [{"type": "columns", "source_id": "table", "columns": ["diagnosis"]}]
@@ -68,6 +68,7 @@ def _tabular_payload(path: Path, *, subset: dict[str, object] | None = None) -> 
         "subset_definition": subset or {"type": "all"},
         "split_definition": None,
     }
+
 
 ###############################################################################
 def test_tabular_registration_persists_metadata_only_and_lists_summary(
@@ -93,13 +94,16 @@ def test_tabular_registration_persists_metadata_only_and_lists_summary(
     assert listed.json()["datasets"][0]["input_summary"] == "2 columns"
     assert listed.json()["datasets"][0]["output_summary"] == "1 column"
 
-    raw = sqlite3.connect(tmp_path / "test.db").execute(
-        "SELECT definition_json, inspection_json, validation_json FROM datasets"
-    ).fetchone()
+    raw = (
+        sqlite3.connect(tmp_path / "test.db")
+        .execute("SELECT definition_json, inspection_json, validation_json FROM datasets")
+        .fetchone()
+    )
     assert raw is not None
     serialized = json.dumps(raw)
     assert "positive" not in serialized
     assert "negative" not in serialized
+
 
 ###############################################################################
 def test_validate_rejects_missing_columns_and_create_returns_structured_findings(
@@ -116,15 +120,20 @@ def test_validate_rejects_missing_columns_and_create_returns_structured_findings
     assert validation.status_code == 200
     validation_payload = validation.json()
     assert validation_payload["valid"] is False
-    assert any(item["code"] == "missing_columns" for item in validation_payload["validation"]["errors"])
+    assert any(
+        item["code"] == "missing_columns" for item in validation_payload["validation"]["errors"]
+    )
 
     created = client.post("/api/datasets", json=payload)
     assert created.status_code == 422
     detail = created.json()["detail"]
     assert detail["code"] == "dataset_definition_invalid"
     registration_validation = detail["validation"]
-    validation_payload["validation"]["checked_at"] = registration_validation["validation"]["checked_at"]
+    validation_payload["validation"]["checked_at"] = registration_validation["validation"][
+        "checked_at"
+    ]
     assert registration_validation == validation_payload
+
 
 ###############################################################################
 def test_invalid_update_returns_complete_validation_without_mutating_registration(
@@ -150,9 +159,12 @@ def test_invalid_update_returns_complete_validation_without_mutating_registratio
     assert detail["code"] == "dataset_definition_invalid"
     registration_validation = detail["validation"]
     validation_payload = validation.json()
-    validation_payload["validation"]["checked_at"] = registration_validation["validation"]["checked_at"]
+    validation_payload["validation"]["checked_at"] = registration_validation["validation"][
+        "checked_at"
+    ]
     assert registration_validation == validation_payload
     assert client.get(f"/api/datasets/{dataset_id}").json()["name"] == "Patient outcomes"
+
 
 ###############################################################################
 def test_update_keeps_registered_dataset_type_immutable(client: TestClient, tmp_path: Path) -> None:
@@ -173,6 +185,7 @@ def test_update_keeps_registered_dataset_type_immutable(client: TestClient, tmp_
     persisted = client.get(f"/api/datasets/{dataset_id}").json()
     assert persisted["dataset_type"] == "tabular"
     assert persisted["name"] == "Patient outcomes"
+
 
 ###############################################################################
 def test_text_folder_inspection_streams_exact_count_and_extensions(
@@ -207,6 +220,7 @@ def test_text_folder_inspection_streams_exact_count_and_extensions(
     assert inspection["sample_count"] == 3
     assert inspection["sources"][0]["sample_count"] == 3
     assert inspection["sources"][0]["extensions"] == [".jsonl", ".md", ".txt"]
+
 
 ###############################################################################
 def test_text_file_registration_and_text_table_composed_mapping(
@@ -287,6 +301,7 @@ def test_text_file_registration_and_text_table_composed_mapping(
     assert composed_created.status_code == 201
     assert composed_created.json()["sample_count"] == 2
 
+
 ###############################################################################
 def test_tsv_time_series_registration_preserves_structural_columns(
     client: TestClient, tmp_path: Path
@@ -315,10 +330,9 @@ def test_tsv_time_series_registration_preserves_structural_columns(
     assert created.json()["sample_count"] == 2
     assert created.json()["sequence_definition"] == payload["sequence_definition"]
 
+
 ###############################################################################
-def test_source_extension_mismatch_is_blocking(
-    client: TestClient, tmp_path: Path
-) -> None:
+def test_source_extension_mismatch_is_blocking(client: TestClient, tmp_path: Path) -> None:
     source = tmp_path / "patients.csv"
     source.write_text("age,diagnosis\n42,positive\n", encoding="utf-8")
     payload = _tabular_payload(source)
@@ -332,6 +346,7 @@ def test_source_extension_mismatch_is_blocking(
         item["code"] == "source_inspection_failed"
         for item in validation.json()["validation"]["errors"]
     )
+
 
 ###############################################################################
 def test_first_n_subset_is_persisted_and_out_of_bounds_is_blocking(
@@ -351,7 +366,10 @@ def test_first_n_subset_is_persisted_and_out_of_bounds_is_blocking(
     invalid = _tabular_payload(source, subset={"type": "first_n", "count": 4})
     validation = client.post("/api/datasets/validate", json=invalid)
     assert validation.json()["valid"] is False
-    assert any(item["code"] == "subset_out_of_bounds" for item in validation.json()["validation"]["errors"])
+    assert any(
+        item["code"] == "subset_out_of_bounds" for item in validation.json()["validation"]["errors"]
+    )
+
 
 ###############################################################################
 def test_image_folder_and_label_table_require_exact_mapping(
@@ -379,9 +397,7 @@ def test_image_folder_and_label_table_require_exact_mapping(
             },
             _table_source(labels, "labels"),
         ],
-        "input_definition": {
-            "bindings": [{"type": "image", "source_id": "images"}]
-        },
+        "input_definition": {"bindings": [{"type": "image", "source_id": "images"}]},
         "output_definition": {
             "bindings": [{"type": "columns", "source_id": "labels", "columns": ["label"]}]
         },
@@ -407,8 +423,13 @@ def test_image_folder_and_label_table_require_exact_mapping(
     labels.write_text("filename,label\nimg 1.jpg,cat\nmissing.png,dog\n", encoding="utf-8")
     invalid = client.post("/api/datasets/validate", json=payload)
     assert invalid.json()["valid"] is False
-    assert any(item["code"] == "files_without_rows" for item in invalid.json()["validation"]["errors"])
-    assert any(item["code"] == "rows_without_files" for item in invalid.json()["validation"]["errors"])
+    assert any(
+        item["code"] == "files_without_rows" for item in invalid.json()["validation"]["errors"]
+    )
+    assert any(
+        item["code"] == "rows_without_files" for item in invalid.json()["validation"]["errors"]
+    )
+
 
 ###############################################################################
 def test_array_sources_validate_leading_sample_dimensions(
@@ -443,18 +464,25 @@ def test_array_sources_validate_leading_sample_dimensions(
     assert created.json()["sample_count"] == 4
     assert created.json()["inspection"]["sources"][0]["arrays"][0]["shape"] == [4, 3]
 
+
 ###############################################################################
 def test_npz_inspection_exposes_keys_without_persisting_array_values(
     client: TestClient, tmp_path: Path
 ) -> None:
     source = tmp_path / "bundle.npz"
-    np.savez(source, features=np.ones((3, 2), dtype=np.float32), targets=np.arange(3, dtype=np.int64))
+    np.savez(
+        source, features=np.ones((3, 2), dtype=np.float32), targets=np.arange(3, dtype=np.int64)
+    )
     payload: dict[str, object] = {
         "name": "NPZ inputs",
         "dataset_type": "array",
         "sources": [{"type": "array", "id": "bundle", "path": str(source), "format": "npz"}],
-        "input_definition": {"bindings": [{"type": "array", "source_id": "bundle", "keys": ["features"]}]},
-        "output_definition": {"bindings": [{"type": "array", "source_id": "bundle", "keys": ["targets"]}]},
+        "input_definition": {
+            "bindings": [{"type": "array", "source_id": "bundle", "keys": ["features"]}]
+        },
+        "output_definition": {
+            "bindings": [{"type": "array", "source_id": "bundle", "keys": ["targets"]}]
+        },
         "metadata_definition": {"bindings": []},
         "relationships": [],
         "sequence_definition": None,
@@ -470,6 +498,7 @@ def test_npz_inspection_exposes_keys_without_persisting_array_values(
         {"key": "targets", "shape": [3], "dtype": "int64"},
     ]
 
+
 ###############################################################################
 def test_parquet_inspection_uses_schema_metadata_and_supports_input_only(
     client: TestClient, tmp_path: Path
@@ -479,7 +508,9 @@ def test_parquet_inspection_uses_schema_metadata_and_supports_input_only(
     payload = _tabular_payload(source)
     payload["name"] = "Input-only parquet"
     payload["sources"] = [{**_table_source(source), "format": "parquet", "delimiter": None}]
-    payload["input_definition"] = {"bindings": [{"type": "columns", "source_id": "table", "columns": ["message", "score"]}]}
+    payload["input_definition"] = {
+        "bindings": [{"type": "columns", "source_id": "table", "columns": ["message", "score"]}]
+    }
     payload["output_definition"] = {"bindings": []}
 
     created = client.post("/api/datasets", json=payload)
@@ -488,6 +519,7 @@ def test_parquet_inspection_uses_schema_metadata_and_supports_input_only(
     assert created.json()["format"] == "PARQUET"
     assert created.json()["selected_sample_count"] == 2
     assert created.json()["output_definition"]["bindings"] == []
+
 
 ###############################################################################
 def test_delimited_inspection_rejects_duplicate_headers_and_malformed_rows(
@@ -498,25 +530,36 @@ def test_delimited_inspection_rejects_duplicate_headers_and_malformed_rows(
     malformed = tmp_path / "malformed.csv"
     malformed.write_text("value,other\n1\n", encoding="utf-8")
 
-    duplicate_response = client.post("/api/datasets/inspect", json={"dataset_type": "tabular", "sources": [_table_source(duplicate)]})
-    malformed_response = client.post("/api/datasets/inspect", json={"dataset_type": "tabular", "sources": [_table_source(malformed)]})
+    duplicate_response = client.post(
+        "/api/datasets/inspect",
+        json={"dataset_type": "tabular", "sources": [_table_source(duplicate)]},
+    )
+    malformed_response = client.post(
+        "/api/datasets/inspect",
+        json={"dataset_type": "tabular", "sources": [_table_source(malformed)]},
+    )
 
     assert duplicate_response.status_code == 422
     assert "duplicate" in duplicate_response.json()["detail"]["message"].lower()
     assert malformed_response.status_code == 422
     assert "column counts" in malformed_response.json()["detail"]["message"]
 
-###############################################################################
-def test_range_subset_is_zero_based_and_inclusive(
-    client: TestClient, tmp_path: Path
-) -> None:
-    source = tmp_path / "patients.csv"
-    source.write_text("age,weight,diagnosis\n42,71,positive\n50,80,negative\n61,90,positive\n", encoding="utf-8")
 
-    created = client.post("/api/datasets", json=_tabular_payload(source, subset={"type": "range", "start": 1, "end": 2}))
+###############################################################################
+def test_range_subset_is_zero_based_and_inclusive(client: TestClient, tmp_path: Path) -> None:
+    source = tmp_path / "patients.csv"
+    source.write_text(
+        "age,weight,diagnosis\n42,71,positive\n50,80,negative\n61,90,positive\n", encoding="utf-8"
+    )
+
+    created = client.post(
+        "/api/datasets",
+        json=_tabular_payload(source, subset={"type": "range", "start": 1, "end": 2}),
+    )
 
     assert created.status_code == 201
     assert created.json()["selected_sample_count"] == 2
+
 
 ###############################################################################
 def test_missing_source_remains_registered_and_delete_does_not_remove_source(
@@ -539,6 +582,7 @@ def test_missing_source_remains_registered_and_delete_does_not_remove_source(
     assert deleted.status_code == 204
     assert client.get(f"/api/datasets/{dataset_id}").status_code == 404
 
+
 ###############################################################################
 def test_delete_registration_leaves_external_source_untouched(
     client: TestClient, tmp_path: Path
@@ -546,13 +590,18 @@ def test_delete_registration_leaves_external_source_untouched(
     source = tmp_path / "keep.csv"
     source.write_text("feature,target\n1,yes\n", encoding="utf-8")
     payload = _tabular_payload(source)
-    payload["input_definition"] = {"bindings": [{"type": "columns", "source_id": "table", "columns": ["feature"]}]}
-    payload["output_definition"] = {"bindings": [{"type": "columns", "source_id": "table", "columns": ["target"]}]}
+    payload["input_definition"] = {
+        "bindings": [{"type": "columns", "source_id": "table", "columns": ["feature"]}]
+    }
+    payload["output_definition"] = {
+        "bindings": [{"type": "columns", "source_id": "table", "columns": ["target"]}]
+    }
 
     created = client.post("/api/datasets", json=payload)
     assert created.status_code == 201
     assert client.delete(f"/api/datasets/{created.json()['id']}").status_code == 204
     assert source.read_text(encoding="utf-8") == "feature,target\n1,yes\n"
+
 
 ###############################################################################
 def test_update_relink_refreshes_definition_and_inspection_snapshot(
@@ -573,6 +622,7 @@ def test_update_relink_refreshes_definition_and_inspection_snapshot(
     assert updated.json()["sources"][0]["path"] == str(second.resolve())
     assert updated.json()["sample_count"] == 2
 
+
 ###############################################################################
 def test_dataset_registration_survives_application_restart(
     tmp_path: Path,
@@ -591,12 +641,16 @@ def test_dataset_registration_survives_application_restart(
         assert listed.status_code == 200
         assert listed.json()["datasets"][0]["name"] == "Patient outcomes"
 
+
 ###############################################################################
 def test_split_definition_is_typed_persisted_and_validated(
     client: TestClient, tmp_path: Path
 ) -> None:
     source = tmp_path / "split.csv"
-    source.write_text("age,weight,diagnosis\n42,71,positive\n50,80,negative\n61,90,positive\n72,95,negative\n", encoding="utf-8")
+    source.write_text(
+        "age,weight,diagnosis\n42,71,positive\n50,80,negative\n61,90,positive\n72,95,negative\n",
+        encoding="utf-8",
+    )
     payload = _tabular_payload(source)
     payload["split_definition"] = {
         "strategy": "random",
@@ -622,7 +676,10 @@ def test_split_definition_is_typed_persisted_and_validated(
 
     assert invalid.status_code == 200
     assert invalid.json()["valid"] is False
-    assert any(item["code"] == "split_fractions_not_one" for item in invalid.json()["validation"]["errors"])
+    assert any(
+        item["code"] == "split_fractions_not_one" for item in invalid.json()["validation"]["errors"]
+    )
+
 
 ###############################################################################
 def test_revalidation_persists_invalid_schema_and_recovers(
@@ -641,13 +698,16 @@ def test_revalidation_persists_invalid_schema_and_recovers(
     assert any(item["code"] == "missing_columns" for item in invalid.json()["validation"]["errors"])
     assert invalid.json()["sample_count"] == 2
 
-    source.write_text("age,weight,diagnosis\n42,71,positive\n50,80,negative\n61,90,positive\n", encoding="utf-8")
+    source.write_text(
+        "age,weight,diagnosis\n42,71,positive\n50,80,negative\n61,90,positive\n", encoding="utf-8"
+    )
     repaired = client.post(f"/api/datasets/{dataset_id}/validate")
 
     assert repaired.status_code == 200
     assert repaired.json()["validation"]["status"] == "valid"
     assert repaired.json()["sample_count"] == 3
     assert repaired.json()["selected_sample_count"] == 3
+
 
 ###############################################################################
 def test_revalidation_preserves_previous_inspection_when_source_is_unavailable(
@@ -656,7 +716,9 @@ def test_revalidation_preserves_previous_inspection_when_source_is_unavailable(
     source = tmp_path / "preserve.csv"
     source.write_text("feature\n1\n2\n", encoding="utf-8")
     payload = _tabular_payload(source)
-    payload["input_definition"] = {"bindings": [{"type": "columns", "source_id": "table", "columns": ["feature"]}]}
+    payload["input_definition"] = {
+        "bindings": [{"type": "columns", "source_id": "table", "columns": ["feature"]}]
+    }
     payload["output_definition"] = {"bindings": []}
     created = client.post("/api/datasets", json=payload).json()
     source.unlink()
@@ -668,6 +730,7 @@ def test_revalidation_preserves_previous_inspection_when_source_is_unavailable(
     assert document["validation"]["status"] == "invalid"
     assert document["inspection"]["sample_count"] == 2
     assert document["sample_count"] == 2
+
 
 ###############################################################################
 def test_dataset_definition_requires_current_split_definition_field(
@@ -682,10 +745,8 @@ def test_dataset_definition_requires_current_split_definition_field(
     assert error_info.value.errors()[0]["loc"] == ("split_definition",)
     assert error_info.value.errors()[0]["type"] == "missing"
 
+
 # Consolidated from test_filesystem_browser.py
-
-
-
 
 
 ###############################################################################
@@ -705,6 +766,7 @@ def test_browse_lists_directories_before_files_and_filters_extensions(tmp_path: 
     assert response.items[0].is_dir is True
     assert response.items[1].suffix == ".csv"
 
+
 ###############################################################################
 def test_browse_directory_only_omits_files(tmp_path: Path) -> None:
     (tmp_path / "child").mkdir()
@@ -714,10 +776,12 @@ def test_browse_directory_only_omits_files(tmp_path: Path) -> None:
 
     assert [item.name for item in response.items] == ["child"]
 
+
 ###############################################################################
 def test_browse_rejects_missing_path(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         FilesystemService().browse(str(tmp_path / "missing"))
+
 
 ###############################################################################
 def test_browse_caps_large_directory_results(tmp_path: Path) -> None:
@@ -728,6 +792,7 @@ def test_browse_caps_large_directory_results(tmp_path: Path) -> None:
 
     assert len(response.items) == MAX_DIRECTORY_ENTRIES
     assert response.truncated is True
+
 
 ###############################################################################
 def test_filesystem_browse_api_returns_real_paths_and_filters_files(
@@ -750,6 +815,7 @@ def test_filesystem_browse_api_returns_real_paths_and_filters_files(
     assert payload["current_path"] == str(source_path.resolve())
     assert [item["name"] for item in payload["items"]] == ["nested", "keep.csv"]
     assert payload["items"][0]["path"] == str((source_path / "nested").resolve())
+
 
 ###############################################################################
 def test_filesystem_browse_api_rejects_missing_path(client: TestClient, tmp_path: Path) -> None:

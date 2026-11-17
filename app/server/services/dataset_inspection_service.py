@@ -36,9 +36,11 @@ TEXT_EXTENSIONS = frozenset({".jsonl", ".md", ".text", ".txt"})
 TYPE_INFERENCE_LIMIT = 512
 PARQUET = cast(Any, parquet)
 
+
 ###############################################################################
 class DatasetInspectionError(ValueError):
     pass
+
 
 ###############################################################################
 class DatasetInspectionService:
@@ -64,7 +66,9 @@ class DatasetInspectionService:
         counts = [item.sample_count for item in inspections]
         warnings: list[str] = []
         if len(set(counts)) > 1:
-            warnings.append("Source sample counts differ; define and validate a relationship before registration.")
+            warnings.append(
+                "Source sample counts differ; define and validate a relationship before registration."
+            )
         return DatasetInspection(
             dataset_type=request.dataset_type,
             sample_count=min(counts) if counts else 0,
@@ -74,8 +78,14 @@ class DatasetInspectionService:
 
     # -------------------------------------------------------------------------
     def file_keys(self, source: ImageFolderSource | TextSource, mode: str) -> set[str]:
-        root = self._validated_path(source.path, directory=source.type == "image_folder" or source.path_kind == "folder")
-        paths = self._image_paths(root, source.recursive) if isinstance(source, ImageFolderSource) else self._text_paths(root, source)
+        root = self._validated_path(
+            source.path, directory=source.type == "image_folder" or source.path_kind == "folder"
+        )
+        paths = (
+            self._image_paths(root, source.recursive)
+            if isinstance(source, ImageFolderSource)
+            else self._text_paths(root, source)
+        )
         keys: set[str] = set()
         for path in paths:
             if mode == "filename":
@@ -90,13 +100,17 @@ class DatasetInspectionService:
         return keys
 
     # -------------------------------------------------------------------------
-    def table_identifiers(self, source: TableSource, column: str, mode: str) -> tuple[set[str], list[str]]:
+    def table_identifiers(
+        self, source: TableSource, column: str, mode: str
+    ) -> tuple[set[str], list[str]]:
         values: set[str] = set()
         duplicates: list[str] = []
         for raw in self._table_column_values(source, column):
             value = raw.strip()
             if not value:
-                raise DatasetInspectionError(f"Table identifier column '{column}' contains an empty value")
+                raise DatasetInspectionError(
+                    f"Table identifier column '{column}' contains an empty value"
+                )
             if mode == "filename":
                 value = Path(value.replace("\\", "/")).name
             elif mode == "stem":
@@ -269,17 +283,25 @@ class DatasetInspectionService:
                     yield first[index]
                 for row in reader:
                     if len(row) != len(names):
-                        raise DatasetInspectionError("Delimited table contains rows with inconsistent column counts")
+                        raise DatasetInspectionError(
+                            "Delimited table contains rows with inconsistent column counts"
+                        )
                     yield row[index]
         except (OSError, UnicodeError, csv.Error) as exc:
-            raise DatasetInspectionError(f"Unable to read delimited table identifiers: {exc}") from exc
+            raise DatasetInspectionError(
+                f"Unable to read delimited table identifiers: {exc}"
+            ) from exc
 
     # -------------------------------------------------------------------------
     @staticmethod
     def _column_names(first: list[str], has_header: bool) -> list[str]:
         if not first:
             raise DatasetInspectionError("Table has no columns")
-        names = [item.strip() for item in first] if has_header else [f"column_{index + 1}" for index in range(len(first))]
+        names = (
+            [item.strip() for item in first]
+            if has_header
+            else [f"column_{index + 1}" for index in range(len(first))]
+        )
         if any(not name for name in names):
             raise DatasetInspectionError("Table header contains an empty column name")
         if len(names) != len(set(names)):
@@ -290,7 +312,9 @@ class DatasetInspectionService:
     @staticmethod
     def _consume_row(row: list[str], names: list[str], states: list[_DTypeState]) -> None:
         if len(row) != len(names):
-            raise DatasetInspectionError("Delimited table contains rows with inconsistent column counts")
+            raise DatasetInspectionError(
+                "Delimited table contains rows with inconsistent column counts"
+            )
         for state, value in zip(states, row, strict=True):
             state.observe(value)
 
@@ -324,14 +348,18 @@ class DatasetInspectionService:
                 if path.is_file() and path.suffix.casefold() in IMAGE_EXTENSIONS:
                     yield path
         except PermissionError as exc:
-            raise DatasetInspectionError(f"Permission denied while reading image folder: {root}") from exc
+            raise DatasetInspectionError(
+                f"Permission denied while reading image folder: {root}"
+            ) from exc
 
     # -------------------------------------------------------------------------
     @staticmethod
     def _text_paths(path: Path, source: TextSource) -> Iterator[Path]:
         if source.path_kind == "file":
             if path.suffix.casefold() not in TEXT_EXTENSIONS:
-                raise DatasetInspectionError(f"Unsupported text file extension: {path.suffix or '(none)'}")
+                raise DatasetInspectionError(
+                    f"Unsupported text file extension: {path.suffix or '(none)'}"
+                )
             yield path
             return
         iterator: Iterable[Path] = path.rglob("*") if source.recursive else path.iterdir()
@@ -340,11 +368,13 @@ class DatasetInspectionService:
                 if item.is_file() and item.suffix.casefold() in TEXT_EXTENSIONS:
                     yield item
         except PermissionError as exc:
-            raise DatasetInspectionError(f"Permission denied while reading text folder: {path}") from exc
+            raise DatasetInspectionError(
+                f"Permission denied while reading text folder: {path}"
+            ) from exc
+
 
 ###############################################################################
 class _DTypeState:
-
     # -------------------------------------------------------------------------
     def __init__(self) -> None:
         self.dtype = "unknown"
@@ -369,6 +399,7 @@ class _DTypeState:
             self.dtype = "string"
         return self
 
+
 ###############################################################################
 def _scalar_dtype(value: str) -> str:
     if value.casefold() in {"true", "false"}:
@@ -384,6 +415,7 @@ def _scalar_dtype(value: str) -> str:
     except ValueError:
         return "string"
 
+
 ###############################################################################
 def _merge_dtype(current: str, observed: str) -> str:
     if current in {"unknown", observed}:
@@ -391,6 +423,7 @@ def _merge_dtype(current: str, observed: str) -> str:
     if {current, observed} <= {"int64", "float64"}:
         return "float64"
     return "string"
+
 
 ###############################################################################
 def _read_npy_header(handle: IO[bytes]) -> tuple[tuple[int, ...], str]:

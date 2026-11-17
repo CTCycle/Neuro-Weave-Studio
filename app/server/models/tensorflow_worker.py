@@ -189,23 +189,42 @@ class TensorFlowWorker:
     ) -> dict[str, object]:
         if self._config is not None and self._config.api is RuntimeApi.NATIVE:
             return run_native_inspection(
-                graph, backend=self.backend, capabilities=self.capabilities(), scope=self.device_scope(),
-                synchronize=self.synchronize, checkpoint=checkpoint, seed=seed, project_id=project_id,
-                project_revision=project_revision, output_root=output_root, worker=self._config,
+                graph,
+                backend=self.backend,
+                capabilities=self.capabilities(),
+                scope=self.device_scope(),
+                synchronize=self.synchronize,
+                checkpoint=checkpoint,
+                seed=seed,
+                project_id=project_id,
+                project_revision=project_revision,
+                output_root=output_root,
+                worker=self._config,
                 compilation_catalog=compilation_catalog,
             )
         keras = cast(Any, importlib.import_module("keras"))
 
         from models import keras_worker
         from models.keras_runtime import compile_model
+
         worker = self._config
         if worker is None:
             raise RuntimeError("TensorFlow worker must be configured before inspection")
         return run_keras_inspection(
-            graph, keras_module=keras, build_model=keras_worker.build_model, compile_model=compile_model,
-            capabilities=self.capabilities(), scope=self.device_scope(), synchronize=self.synchronize,
-            checkpoint=checkpoint, seed=seed, project_id=project_id, project_revision=project_revision,
-            output_root=output_root, worker=worker, compilation_catalog=compilation_catalog,
+            graph,
+            keras_module=keras,
+            build_model=keras_worker.build_model,
+            compile_model=compile_model,
+            capabilities=self.capabilities(),
+            scope=self.device_scope(),
+            synchronize=self.synchronize,
+            checkpoint=checkpoint,
+            seed=seed,
+            project_id=project_id,
+            project_revision=project_revision,
+            output_root=output_root,
+            worker=worker,
+            compilation_catalog=compilation_catalog,
         )
 
     # -------------------------------------------------------------------------
@@ -243,6 +262,7 @@ class TensorFlowWorker:
 
             keras.backend.clear_session()
         gc.collect()
+
 
 ###############################################################################
 def create_worker() -> BackendWorker:

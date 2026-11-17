@@ -18,7 +18,6 @@ from services.validation_service import ValidationService
 
 ###############################################################################
 class CompilationService:
-
     # -------------------------------------------------------------------------
     def __init__(
         self,

@@ -29,6 +29,7 @@ def _apply_runtime_settings(request: Request, settings: Settings) -> None:
     controller.apply_settings(settings)
     configure_logging(settings.log_level, settings.log_file)
 
+
 ###############################################################################
 class DatabaseSettingsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -42,6 +43,7 @@ class DatabaseSettingsRequest(BaseModel):
     def to_config(self) -> DatabaseConfig:
         return DatabaseConfig.model_validate(self.model_dump())
 
+
 ###############################################################################
 class DatabaseStatusResponse(BaseModel):
     backend: str
@@ -51,6 +53,7 @@ class DatabaseStatusResponse(BaseModel):
     switching: bool
     message: str | None
 
+
 ###############################################################################
 class DatabaseTestResponse(BaseModel):
     success: bool
@@ -58,13 +61,17 @@ class DatabaseTestResponse(BaseModel):
     sqlite_path: str
     message: str
 
+
 ###############################################################################
 class DatabaseSwitchResponse(BaseModel):
     status: DatabaseStatusResponse
     settings: Settings
 
+
 ###############################################################################
-def _status_response(database_configuration: DatabaseConfigurationService) -> DatabaseStatusResponse:
+def _status_response(
+    database_configuration: DatabaseConfigurationService,
+) -> DatabaseStatusResponse:
     status = database_configuration.status()
     return DatabaseStatusResponse(
         backend=status.backend,
@@ -74,6 +81,7 @@ def _status_response(database_configuration: DatabaseConfigurationService) -> Da
         switching=status.switching,
         message=status.message,
     )
+
 
 ###############################################################################
 @router.get("", response_model=Settings)
@@ -96,7 +104,9 @@ def patch_settings(
         preferences = patch.get("runtime_preferences")
         if preferences is not None:
             if not isinstance(preferences, dict):
-                raise HTTPException(status_code=422, detail="runtime_preferences must be an object.")
+                raise HTTPException(
+                    status_code=422, detail="runtime_preferences must be an object."
+                )
             patch["runtime_preferences"] = {
                 **previous.runtime_preferences,
                 **preferences,
@@ -106,6 +116,7 @@ def patch_settings(
         except ValidationError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
     return _save_application_settings(updated, request)
+
 
 ###############################################################################
 def _save_application_settings(payload: Settings, request: Request) -> Settings:
@@ -118,15 +129,19 @@ def _save_application_settings(payload: Settings, request: Request) -> Settings:
         raise HTTPException(status_code=409, detail=str(error)) from error
     except Exception as error:
         LOGGER.exception("Could not persist application settings")
-        raise HTTPException(status_code=500, detail="Application settings could not be saved.") from error
+        raise HTTPException(
+            status_code=500, detail="Application settings could not be saved."
+        ) from error
     request.app.state.settings = result
     return result
+
 
 ###############################################################################
 @router.get("/database", response_model=DatabaseStatusResponse)
 def read_database_status(request: Request) -> DatabaseStatusResponse:
     database_configuration: DatabaseConfigurationService = request.app.state.database_configuration
     return _status_response(database_configuration)
+
 
 ###############################################################################
 @router.post("/database/test", response_model=DatabaseTestResponse)
@@ -147,9 +162,12 @@ async def test_database_connection(
         message="SQLite connection and required schema are ready.",
     )
 
+
 ###############################################################################
 @router.put("/database", response_model=DatabaseSwitchResponse)
-async def switch_database(payload: DatabaseSettingsRequest, request: Request) -> DatabaseSwitchResponse:
+async def switch_database(
+    payload: DatabaseSettingsRequest, request: Request
+) -> DatabaseSwitchResponse:
     database_configuration: DatabaseConfigurationService = request.app.state.database_configuration
     controller: RuntimeController = request.app.state.runtime_controller
 
@@ -166,7 +184,9 @@ async def switch_database(payload: DatabaseSettingsRequest, request: Request) ->
         raise HTTPException(status_code=409, detail=str(error)) from error
     except Exception as error:
         LOGGER.exception("Database activation failed")
-        raise HTTPException(status_code=422, detail=f"Database was not switched: {error}") from error
+        raise HTTPException(
+            status_code=422, detail=f"Database was not switched: {error}"
+        ) from error
     finally:
         request.app.state.settings = database_configuration.settings
         request.app.state.repository_context = database_configuration.repository_context

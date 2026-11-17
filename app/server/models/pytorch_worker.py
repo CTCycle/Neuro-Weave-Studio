@@ -281,7 +281,16 @@ class PyTorchWorker:
             project_id=project_id,
             project_revision=project_revision,
             output_root=output_root,
-            worker=self._config or WorkerConfiguration.model_validate({"api": "keras", "backend": self.backend.value, "device_id": "cpu", "memory_policy": {"kind": "default"}, "precision": "float32"}),
+            worker=self._config
+            or WorkerConfiguration.model_validate(
+                {
+                    "api": "keras",
+                    "backend": self.backend.value,
+                    "device_id": "cpu",
+                    "memory_policy": {"kind": "default"},
+                    "precision": "float32",
+                }
+            ),
             compilation_catalog=compilation_catalog,
         )
 
@@ -326,6 +335,7 @@ class PyTorchWorker:
         except (AttributeError, RuntimeError, TypeError):
             pass
         gc.collect()
+
 
 ###############################################################################
 def create_worker() -> BackendWorker:

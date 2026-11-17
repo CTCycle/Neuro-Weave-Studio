@@ -18,8 +18,6 @@ class NativeOnnxWrapper(torch.nn.Module):
 
     def forward(self, *values: Any) -> Any:
         model_input = (
-            values[0]
-            if len(values) == 1
-            else dict(zip(self.input_ids, values, strict=True))
+            values[0] if len(values) == 1 else dict(zip(self.input_ids, values, strict=True))
         )
         return self.model(model_input)

@@ -44,6 +44,7 @@ class NativeModelHandle:
             return int(sum(_shape_product(variable.shape) for variable in self.model.variables))
         return int(sum(_array_size(value) for value in _flatten_jax_variables(self.variables)))
 
+
 ###############################################################################
 def build_native_model(
     graph: ModelGraph,
@@ -88,7 +89,11 @@ def build_native_model(
         if backend is ExecutionBackend.PYTORCH and callable(compile_factory)
         else model
     )
-    inputs = input_values if input_values is not None else _dummy_inputs(graph, backend, ir.input_node_ids)
+    inputs = (
+        input_values
+        if input_values is not None
+        else _dummy_inputs(graph, backend, ir.input_node_ids)
+    )
     graph_inputs = input_nodes(graph, catalog)
     model_input: Any = (
         inputs[0]
@@ -154,6 +159,7 @@ def build_native_model(
         compilation=compilation,
     )
 
+
 ###############################################################################
 def forward_native(handle: NativeModelHandle) -> list[Any]:
     if handle.backend is ExecutionBackend.PYTORCH:
@@ -163,8 +169,11 @@ def forward_native(handle: NativeModelHandle) -> list[Any]:
     apply = handle.apply or handle.model.apply
     return _as_list(apply(handle.variables, handle.model_input))
 
+
 ###############################################################################
-def forward_native_with_trace(handle: NativeModelHandle) -> tuple[list[Any], dict[str, dict[str, Any]]]:
+def forward_native_with_trace(
+    handle: NativeModelHandle,
+) -> tuple[list[Any], dict[str, dict[str, Any]]]:
     """Run the generated native model once and retain canonical node outputs."""
 
     if handle.backend is ExecutionBackend.PYTORCH:
@@ -194,6 +203,7 @@ def forward_native_with_trace(handle: NativeModelHandle) -> tuple[list[Any], dic
     intermediate_outputs = cast(dict[str, dict[str, Any]], result_tuple[1])
     raw_outputs: Any = result_tuple[0]
     return _as_list(raw_outputs), intermediate_outputs
+
 
 ###############################################################################
 def _dummy_inputs(
@@ -239,6 +249,7 @@ def _dummy_inputs(
             result.append(fill(shape, dtype=dtype))
     return result
 
+
 ###############################################################################
 def _torch_dtype(torch_module: Any, value: str) -> Any:
     return {
@@ -250,9 +261,11 @@ def _torch_dtype(torch_module: Any, value: str) -> Any:
         "bool": torch_module.bool,
     }.get(value, torch_module.float32)
 
+
 ###############################################################################
 def _tensorflow_dtype(tf_module: Any, value: str) -> Any:
     return getattr(tf_module, value, tf_module.float32)
+
 
 ###############################################################################
 def _zero_pytorch_parameters(model: Any) -> None:
@@ -266,6 +279,7 @@ def _zero_pytorch_parameters(model: Any) -> None:
                 buffer.fill_(1.0)
             elif buffer.dtype.is_floating_point:
                 buffer.zero_()
+
 
 ###############################################################################
 def _zero_jax_variables(variables: Any) -> Any:
@@ -285,6 +299,7 @@ def _zero_jax_variables(variables: Any) -> Any:
         )
         flattened[path] = jnp.ones_like(value) if is_variance else jnp.zeros_like(value)
     return unflatten_dict(flattened)
+
 
 ###############################################################################
 def _initialize_tensorflow_parameters(model: Any, seed: int) -> None:
@@ -312,11 +327,13 @@ def _initialize_tensorflow_parameters(model: Any, seed: int) -> None:
                 )
             )
 
+
 ###############################################################################
 def _flatten_jax_variables(variables: Any) -> list[Any]:
     tree_leaves = cast(Any, importlib.import_module("jax.tree_util")).tree_leaves
 
     return list(tree_leaves(variables))
+
 
 ###############################################################################
 def _shape_product(shape: Any) -> int:
@@ -325,6 +342,7 @@ def _shape_product(shape: Any) -> int:
         result *= int(dimension)
     return result
 
+
 ###############################################################################
 def _array_size(value: Any) -> int:
     size = getattr(value, "size", None)
@@ -332,9 +350,15 @@ def _array_size(value: Any) -> int:
         return int(size)
     return _shape_product(getattr(value, "shape", []))
 
+
 ###############################################################################
 def _as_list(value: Any) -> list[Any]:
-    return list(cast(list[Any] | tuple[Any, ...], value)) if isinstance(value, (tuple, list)) else [value]
+    return (
+        list(cast(list[Any] | tuple[Any, ...], value))
+        if isinstance(value, (tuple, list))
+        else [value]
+    )
+
 
 ###############################################################################
 def _checkpoint(callback: Callable[[], None] | None) -> None:

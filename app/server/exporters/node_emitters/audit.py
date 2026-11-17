@@ -158,9 +158,7 @@ def build_catalog_adapter_audit(
     return {
         "evidence_basis": "declarative_catalog_and_registered_emitters_only",
         "execution_proof": False,
-        "active_manifest_count": sum(
-            not manifest.deprecated for manifest in catalog.manifests
-        ),
+        "active_manifest_count": sum(not manifest.deprecated for manifest in catalog.manifests),
         "backends": backends,
         "native_to_keras_fallbacks": [
             *_catalog_fallbacks(catalog),

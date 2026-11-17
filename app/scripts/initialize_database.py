@@ -10,6 +10,7 @@ from services.database_configuration_service import DatabaseConfigurationService
 
 LOGGER = logging.getLogger(__name__)
 
+
 ###############################################################################
 def main() -> int:
     parser = argparse.ArgumentParser(

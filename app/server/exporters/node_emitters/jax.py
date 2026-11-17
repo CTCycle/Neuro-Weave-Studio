@@ -15,13 +15,17 @@ from .contracts import (
 ###############################################################################
 def _simple(context: NodeEmitterContext) -> EmissionResult:
     source = next(iter(context.input_expressions_by_target_port.values()), "")
-    return EmissionResult(output_expressions=emit_multi_output_assignment(source, context.materialized_output_ports))
+    return EmissionResult(
+        output_expressions=emit_multi_output_assignment(source, context.materialized_output_ports)
+    )
+
 
 ###############################################################################
 def _constant(context: NodeEmitterContext) -> EmissionResult:
     parameters = context.normalized_parameters
     expression = f"jnp.broadcast_to(jnp.asarray({parameters.get('value', 0)!r}, dtype=jnp.dtype({parameters.get('dtype', 'float32')!r})), {tuple(parameters.get('shape', [1]))!r})"
     return EmissionResult(output_expressions={context.materialized_output_ports[0].id: expression})
+
 
 ###############################################################################
 def _parameter(context: NodeEmitterContext) -> EmissionResult:
@@ -39,40 +43,60 @@ def _parameter(context: NodeEmitterContext) -> EmissionResult:
     name = context.canonical_ir_node.variable_name
     if bool(parameters.get("trainable", True)):
         expression = (
-            f"self.param({name!r}, {initializer_expression}, {shape!r}, "
-            f"jnp.dtype({dtype!r}))"
+            f"self.param({name!r}, {initializer_expression}, {shape!r}, jnp.dtype({dtype!r}))"
         )
     else:
         expression = (
             f"self.variable('constants', {name!r}, lambda: "
             f"jnp.zeros({shape!r}, dtype=jnp.dtype({dtype!r}))).value"
         )
-    return EmissionResult(
-        output_expressions={context.materialized_output_ports[0].id: expression}
-    )
+    return EmissionResult(output_expressions={context.materialized_output_ports[0].id: expression})
+
 
 ###############################################################################
 def _index(context: NodeEmitterContext) -> EmissionResult:
     source = next(iter(context.input_expressions_by_target_port.values()))
     expression = safe_index_expression(context.normalized_parameters.get("expression", ":"))
-    return EmissionResult(output_expressions={context.materialized_output_ports[0].id: expression.replace("x", source, 1)})
+    return EmissionResult(
+        output_expressions={
+            context.materialized_output_ports[0].id: expression.replace("x", source, 1)
+        }
+    )
+
 
 ###############################################################################
 def _average(context: NodeEmitterContext) -> EmissionResult:
     inputs = list(context.input_expressions_by_target_port.values())
-    return EmissionResult(output_expressions={context.materialized_output_ports[0].id: f"jnp.stack([{', '.join(inputs)}], axis=0).sum(axis=0) / {len(inputs)}"})
+    return EmissionResult(
+        output_expressions={
+            context.materialized_output_ports[
+                0
+            ].id: f"jnp.stack([{', '.join(inputs)}], axis=0).sum(axis=0) / {len(inputs)}"
+        }
+    )
+
 
 ###############################################################################
 def _split(context: NodeEmitterContext) -> EmissionResult:
     source = next(iter(context.input_expressions_by_target_port.values()))
     parameters = context.normalized_parameters
     expression = f"jnp.split({source}, {int(parameters.get('sections', 2))}, axis={int(parameters.get('axis', -1))})"
-    return EmissionResult(output_expressions=emit_multi_output_assignment(expression, context.materialized_output_ports))
+    return EmissionResult(
+        output_expressions=emit_multi_output_assignment(
+            expression, context.materialized_output_ports
+        )
+    )
+
 
 ###############################################################################
 def _detection(context: NodeEmitterContext) -> EmissionResult:
     expression = "(" + ", ".join(context.input_expressions_by_target_port.values()) + ")"
-    return EmissionResult(output_expressions=emit_multi_output_assignment(expression, context.materialized_output_ports))
+    return EmissionResult(
+        output_expressions=emit_multi_output_assignment(
+            expression, context.materialized_output_ports
+        )
+    )
+
 
 ###############################################################################
 def _activation(context: NodeEmitterContext) -> EmissionResult:
@@ -94,6 +118,7 @@ def _activation(context: NodeEmitterContext) -> EmissionResult:
         expression = f"jnp.asarray({expression}, dtype=jnp.dtype({dtype!r}))"
     return EmissionResult(output_expressions={context.materialized_output_ports[0].id: expression})
 
+
 ###############################################################################
 def _dropout(context: NodeEmitterContext) -> EmissionResult:
     source = next(iter(context.input_expressions_by_target_port.values()))
@@ -107,6 +132,7 @@ def _dropout(context: NodeEmitterContext) -> EmissionResult:
         expression = f"jnp.asarray({expression}, dtype=jnp.dtype({dtype!r}))"
     return EmissionResult(output_expressions={context.materialized_output_ports[0].id: expression})
 
+
 ###############################################################################
 def _flatten(context: NodeEmitterContext) -> EmissionResult:
     source = next(iter(context.input_expressions_by_target_port.values()))
@@ -115,6 +141,7 @@ def _flatten(context: NodeEmitterContext) -> EmissionResult:
     if dtype is not None:
         expression = f"jnp.asarray({expression}, dtype=jnp.dtype({dtype!r}))"
     return EmissionResult(output_expressions={context.materialized_output_ports[0].id: expression})
+
 
 ###############################################################################
 def _conv1d(context: NodeEmitterContext) -> EmissionResult:
@@ -160,6 +187,7 @@ def _conv1d(context: NodeEmitterContext) -> EmissionResult:
         setup_statements=tuple(setup),
         output_expressions={context.materialized_output_ports[0].id: expression},
     )
+
 
 ###############################################################################
 def _conv2d(context: NodeEmitterContext) -> EmissionResult:
@@ -207,6 +235,7 @@ def _conv2d(context: NodeEmitterContext) -> EmissionResult:
         output_expressions={context.materialized_output_ports[0].id: expression},
     )
 
+
 ###############################################################################
 def _conv3d(context: NodeEmitterContext) -> EmissionResult:
     source = next(iter(context.input_expressions_by_target_port.values()))
@@ -252,6 +281,7 @@ def _conv3d(context: NodeEmitterContext) -> EmissionResult:
         output_expressions={context.materialized_output_ports[0].id: expression},
     )
 
+
 ###############################################################################
 def _dense(context: NodeEmitterContext) -> EmissionResult:
     source = next(iter(context.input_expressions_by_target_port.values()))
@@ -277,14 +307,18 @@ def _dense(context: NodeEmitterContext) -> EmissionResult:
         expression = f"jnp.asarray({expression}, dtype=jnp.dtype({parameters['dtype']!r}))"
     return EmissionResult(output_expressions={context.materialized_output_ports[0].id: expression})
 
+
 ###############################################################################
 def _reshape(context: NodeEmitterContext) -> EmissionResult:
     source = next(iter(context.input_expressions_by_target_port.values()))
-    target_shape = tuple(int(value) for value in context.normalized_parameters.get("target_shape", [-1]))
+    target_shape = tuple(
+        int(value) for value in context.normalized_parameters.get("target_shape", [-1])
+    )
     expression = f"jnp.reshape({source}, ({source}.shape[0],) + {target_shape!r})"
     if context.normalized_parameters.get("dtype") is not None:
         expression = f"jnp.asarray({expression}, dtype=jnp.dtype({context.normalized_parameters['dtype']!r}))"
     return EmissionResult(output_expressions={context.materialized_output_ports[0].id: expression})
+
 
 ###############################################################################
 def _permute(context: NodeEmitterContext) -> EmissionResult:
@@ -294,6 +328,7 @@ def _permute(context: NodeEmitterContext) -> EmissionResult:
     if context.normalized_parameters.get("dtype") is not None:
         expression = f"jnp.asarray({expression}, dtype=jnp.dtype({context.normalized_parameters['dtype']!r}))"
     return EmissionResult(output_expressions={context.materialized_output_ports[0].id: expression})
+
 
 ###############################################################################
 def _repeat(context: NodeEmitterContext) -> EmissionResult:
@@ -309,6 +344,7 @@ def _repeat(context: NodeEmitterContext) -> EmissionResult:
     if parameters.get("dtype") is not None:
         expression = f"jnp.asarray({expression}, dtype=jnp.dtype({parameters['dtype']!r}))"
     return EmissionResult(output_expressions={context.materialized_output_ports[0].id: expression})
+
 
 ###############################################################################
 def build_registry() -> NodeEmitterRegistry:
@@ -373,9 +409,7 @@ def build_registry() -> NodeEmitterRegistry:
     }.items():
         registry.register(adapter, emitter, authoritative=adapter in authoritative_adapters)
     registry.declare_parameter_ids("constant", {"shape", "value", "dtype"})
-    registry.declare_parameter_ids(
-        "parameter", {"shape", "initializer", "dtype", "trainable"}
-    )
+    registry.declare_parameter_ids("parameter", {"shape", "initializer", "dtype", "trainable"})
     registry.declare_parameter_ids("average", set())
     registry.declare_parameter_ids("split", {"sections", "axis"})
     registry.declare_parameter_ids("detection", set())

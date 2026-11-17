@@ -26,7 +26,6 @@ from validation.safe_expression import normalize_index_expression, validate_safe
 
 ###############################################################################
 class KerasSourceExporter(SourceExporter):
-
     # -------------------------------------------------------------------------
     @staticmethod
     def _option(value: object) -> object:
@@ -127,30 +126,22 @@ class KerasSourceExporter(SourceExporter):
             "recurrent_initializer": cls._layer_option(
                 parameters, "recurrent_initializer", graph, "orthogonal"
             ),
-            "bias_initializer": cls._layer_option(
-                parameters, "bias_initializer", graph, "zeros"
-            ),
+            "bias_initializer": cls._layer_option(parameters, "bias_initializer", graph, "zeros"),
             "kernel_regularizer": cls._layer_option(
                 parameters, "kernel_regularizer", graph, "none"
             ),
             "recurrent_regularizer": cls._layer_option(
                 parameters, "recurrent_regularizer", graph, "none"
             ),
-            "bias_regularizer": cls._layer_option(
-                parameters, "bias_regularizer", graph, "none"
-            ),
+            "bias_regularizer": cls._layer_option(parameters, "bias_regularizer", graph, "none"),
             "activity_regularizer": cls._layer_option(
                 parameters, "activity_regularizer", graph, "none"
             ),
-            "kernel_constraint": cls._layer_option(
-                parameters, "kernel_constraint", graph, "none"
-            ),
+            "kernel_constraint": cls._layer_option(parameters, "kernel_constraint", graph, "none"),
             "recurrent_constraint": cls._layer_option(
                 parameters, "recurrent_constraint", graph, "none"
             ),
-            "bias_constraint": cls._layer_option(
-                parameters, "bias_constraint", graph, "none"
-            ),
+            "bias_constraint": cls._layer_option(parameters, "bias_constraint", graph, "none"),
             "dropout": parameters.get("dropout", 0.0),
             "recurrent_dropout": parameters.get("recurrent_dropout", 0.0),
             "return_sequences": (
@@ -297,16 +288,20 @@ class KerasSourceExporter(SourceExporter):
         lines: list[str] = []
         for option in options:
             try:
-                expression = emit_metric_formula(parse_metric_formula(option.formula or ""), "keras")
+                expression = emit_metric_formula(
+                    parse_metric_formula(option.formula or ""), "keras"
+                )
             except MetricFormulaError as exc:
                 raise ValueError(f"Invalid custom formula for {option.id}: {exc}") from exc
-            lines.extend([
-                "",
-                "",
-                f"@keras.saving.register_keras_serializable(package='NeuroWeave', name='{cls._custom_function_name(option)}')",
-                f"def {cls._custom_function_name(option)}(y_true, y_pred):",
-                f"    return {expression}",
-            ])
+            lines.extend(
+                [
+                    "",
+                    "",
+                    f"@keras.saving.register_keras_serializable(package='NeuroWeave', name='{cls._custom_function_name(option)}')",
+                    f"def {cls._custom_function_name(option)}(y_true, y_pred):",
+                    f"    return {expression}",
+                ]
+            )
         return lines
 
     # -------------------------------------------------------------------------
@@ -544,10 +539,7 @@ class KerasSourceExporter(SourceExporter):
             definition = item.definition_id
             manifest = catalog.get(definition, node.definition_version)
             mapping = manifest.implementations.get("keras")
-            if (
-                mapping is not None
-                and emitter_registry.has_authoritative(mapping.adapter)
-            ):
+            if mapping is not None and emitter_registry.has_authoritative(mapping.adapter):
                 output_ports = [
                     port
                     for port in materialized_outputs(manifest, parameters)
@@ -611,7 +603,9 @@ class KerasSourceExporter(SourceExporter):
                     (
                         variables[prior.id]
                         for prior in graph.nodes
-                        if prior.id in variables and catalog.get(prior.definition_id, prior.definition_version).source_kind == "runtime_input"
+                        if prior.id in variables
+                        and catalog.get(prior.definition_id, prior.definition_version).source_kind
+                        == "runtime_input"
                     ),
                     None,
                 )
@@ -624,7 +618,9 @@ class KerasSourceExporter(SourceExporter):
                     (
                         variables[prior.id]
                         for prior in graph.nodes
-                        if prior.id in variables and catalog.get(prior.definition_id, prior.definition_version).source_kind == "runtime_input"
+                        if prior.id in variables
+                        and catalog.get(prior.definition_id, prior.definition_version).source_kind
+                        == "runtime_input"
                     ),
                     None,
                 )
@@ -680,18 +676,14 @@ class KerasSourceExporter(SourceExporter):
                         "name": node.id,
                     },
                 )
-                lines.append(
-                    f"    {variable} = layers.Dense({kwargs})({source})"
-                )
+                lines.append(f"    {variable} = layers.Dense({kwargs})({source})")
             elif definition == "layer.activation":
                 kwargs = self._constructor_kwargs(
                     parameters,
                     graph,
                     {"activation": parameters.get("activation", "relu"), "name": node.id},
                 )
-                lines.append(
-                    f"    {variable} = layers.Activation({kwargs})({source})"
-                )
+                lines.append(f"    {variable} = layers.Activation({kwargs})({source})")
             elif definition == "layer.prelu":
                 kwargs = self._constructor_kwargs(
                     parameters,
@@ -722,18 +714,17 @@ class KerasSourceExporter(SourceExporter):
                         "name": node.id,
                     },
                 )
-                lines.append(
-                    f"    {variable} = layers.Dropout({kwargs})({source})"
-                )
+                lines.append(f"    {variable} = layers.Dropout({kwargs})({source})")
             elif definition == "layer.flatten":
                 kwargs = self._constructor_kwargs(
                     parameters,
                     graph,
-                    {"data_format": parameters.get("data_format", "channels_last"), "name": node.id},
+                    {
+                        "data_format": parameters.get("data_format", "channels_last"),
+                        "name": node.id,
+                    },
                 )
-                lines.append(
-                    f"    {variable} = layers.Flatten({kwargs})({source})"
-                )
+                lines.append(f"    {variable} = layers.Flatten({kwargs})({source})")
             elif definition == "layer.batch_norm":
                 kwargs = self._constructor_kwargs(
                     parameters,
@@ -775,9 +766,7 @@ class KerasSourceExporter(SourceExporter):
                         "name": node.id,
                     },
                 )
-                lines.append(
-                    f"    {variable} = layers.BatchNormalization({kwargs})({source})"
-                )
+                lines.append(f"    {variable} = layers.BatchNormalization({kwargs})({source})")
             elif definition == "layer.layer_norm":
                 kwargs = self._constructor_kwargs(
                     parameters,
@@ -808,9 +797,7 @@ class KerasSourceExporter(SourceExporter):
                         "name": node.id,
                     },
                 )
-                lines.append(
-                    f"    {variable} = layers.LayerNormalization({kwargs})({source})"
-                )
+                lines.append(f"    {variable} = layers.LayerNormalization({kwargs})({source})")
             elif definition == "layer.rms_norm":
                 kwargs = self._constructor_kwargs(
                     parameters,
@@ -821,18 +808,14 @@ class KerasSourceExporter(SourceExporter):
                         "name": node.id,
                     },
                 )
-                lines.append(
-                    f"    {variable} = layers.RMSNormalization({kwargs})({source})"
-                )
+                lines.append(f"    {variable} = layers.RMSNormalization({kwargs})({source})")
             elif definition == "layer.unit_norm":
                 kwargs = self._constructor_kwargs(
                     parameters,
                     graph,
                     {"axis": parameters.get("axis", -1), "name": node.id},
                 )
-                lines.append(
-                    f"    {variable} = layers.UnitNormalization({kwargs})({source})"
-                )
+                lines.append(f"    {variable} = layers.UnitNormalization({kwargs})({source})")
             elif definition == "layer.group_norm":
                 kwargs = self._constructor_kwargs(
                     parameters,
@@ -917,9 +900,7 @@ class KerasSourceExporter(SourceExporter):
                         "name": node.id,
                     },
                 )
-                lines.append(
-                    f"    {variable} = layers.Embedding({kwargs})({source})"
-                )
+                lines.append(f"    {variable} = layers.Embedding({kwargs})({source})")
             elif definition == "conv.conv1d":
                 kwargs = self._constructor_kwargs(
                     parameters,
@@ -958,9 +939,7 @@ class KerasSourceExporter(SourceExporter):
                         "name": node.id,
                     },
                 )
-                lines.append(
-                    f"    {variable} = layers.Conv1D({kwargs})({source})"
-                )
+                lines.append(f"    {variable} = layers.Conv1D({kwargs})({source})")
             elif definition == "conv.conv2d":
                 kwargs = self._constructor_kwargs(
                     parameters,
@@ -999,9 +978,7 @@ class KerasSourceExporter(SourceExporter):
                         "name": node.id,
                     },
                 )
-                lines.append(
-                    f"    {variable} = layers.Conv2D({kwargs})({source})"
-                )
+                lines.append(f"    {variable} = layers.Conv2D({kwargs})({source})")
             elif definition == "conv.max_pool2d":
                 kwargs = self._constructor_kwargs(
                     parameters,
@@ -1014,9 +991,7 @@ class KerasSourceExporter(SourceExporter):
                         "name": node.id,
                     },
                 )
-                lines.append(
-                    f"    {variable} = layers.MaxPooling2D({kwargs})({source})"
-                )
+                lines.append(f"    {variable} = layers.MaxPooling2D({kwargs})({source})")
             elif definition == "conv.conv3d":
                 kwargs = self._constructor_kwargs(
                     parameters,
@@ -1095,9 +1070,7 @@ class KerasSourceExporter(SourceExporter):
                         "name": node.id,
                     },
                 )
-                lines.append(
-                    f"    {variable} = layers.{pooling}{dimensions}D({kwargs})({source})"
-                )
+                lines.append(f"    {variable} = layers.{pooling}{dimensions}D({kwargs})({source})")
             elif definition == "conv.transposed":
                 dimensions = int(parameters.get("dimensions", 2))
                 kwargs = self._constructor_kwargs(
@@ -1137,7 +1110,9 @@ class KerasSourceExporter(SourceExporter):
                         "name": node.id,
                     },
                 )
-                lines.append(f"    {variable} = layers.Conv{dimensions}DTranspose({kwargs})({source})")
+                lines.append(
+                    f"    {variable} = layers.Conv{dimensions}DTranspose({kwargs})({source})"
+                )
             elif definition == "conv.depthwise":
                 dimensions = int(parameters.get("dimensions", 2))
                 kwargs = self._constructor_kwargs(
@@ -1176,7 +1151,9 @@ class KerasSourceExporter(SourceExporter):
                         "name": node.id,
                     },
                 )
-                lines.append(f"    {variable} = layers.DepthwiseConv{dimensions}D({kwargs})({source})")
+                lines.append(
+                    f"    {variable} = layers.DepthwiseConv{dimensions}D({kwargs})({source})"
+                )
             elif definition == "conv.separable":
                 dimensions = int(parameters.get("dimensions", 2))
                 kwargs = self._constructor_kwargs(
@@ -1225,7 +1202,9 @@ class KerasSourceExporter(SourceExporter):
                         "name": node.id,
                     },
                 )
-                lines.append(f"    {variable} = layers.SeparableConv{dimensions}D({kwargs})({source})")
+                lines.append(
+                    f"    {variable} = layers.SeparableConv{dimensions}D({kwargs})({source})"
+                )
             elif definition == "conv.upsampling":
                 dimensions = int(parameters.get("dimensions", 2))
                 kwargs = self._constructor_kwargs(
@@ -1237,9 +1216,13 @@ class KerasSourceExporter(SourceExporter):
                     },
                 )
                 if dimensions > 1:
-                    kwargs = f"{kwargs}, data_format={parameters.get('data_format', 'channels_last')!r}"
+                    kwargs = (
+                        f"{kwargs}, data_format={parameters.get('data_format', 'channels_last')!r}"
+                    )
                 if dimensions == 2:
-                    kwargs = f"{kwargs}, interpolation={parameters.get('interpolation', 'nearest')!r}"
+                    kwargs = (
+                        f"{kwargs}, interpolation={parameters.get('interpolation', 'nearest')!r}"
+                    )
                 lines.append(f"    {variable} = layers.UpSampling{dimensions}D({kwargs})({source})")
             elif definition in {"conv.padding", "conv.cropping"}:
                 dimensions = int(parameters.get("dimensions", 2))
@@ -1251,7 +1234,9 @@ class KerasSourceExporter(SourceExporter):
                     {key: parameters.get(key), "name": node.id},
                 )
                 if dimensions > 1:
-                    kwargs = f"{kwargs}, data_format={parameters.get('data_format', 'channels_last')!r}"
+                    kwargs = (
+                        f"{kwargs}, data_format={parameters.get('data_format', 'channels_last')!r}"
+                    )
                 lines.append(f"    {variable} = layers.{prefix}{dimensions}D({kwargs})({source})")
             elif definition == "recurrent.simple_rnn":
                 layer_name, kwargs = self._recurrent_kwargs(
@@ -1261,9 +1246,7 @@ class KerasSourceExporter(SourceExporter):
                     name=node.id,
                     return_state=bool(parameters.get("return_state", False)),
                 )
-                lines.append(
-                    f"    {variable} = layers.{layer_name}({kwargs})({source})"
-                )
+                lines.append(f"    {variable} = layers.{layer_name}({kwargs})({source})")
             elif definition == "recurrent.lstm":
                 layer_name, kwargs = self._recurrent_kwargs(
                     parameters,
@@ -1272,9 +1255,7 @@ class KerasSourceExporter(SourceExporter):
                     name=node.id,
                     return_state=bool(parameters.get("return_state", False)),
                 )
-                lines.append(
-                    f"    {variable} = layers.{layer_name}({kwargs})({source})"
-                )
+                lines.append(f"    {variable} = layers.{layer_name}({kwargs})({source})")
             elif definition == "recurrent.gru":
                 layer_name, kwargs = self._recurrent_kwargs(
                     parameters,
@@ -1283,9 +1264,7 @@ class KerasSourceExporter(SourceExporter):
                     name=node.id,
                     return_state=bool(parameters.get("return_state", False)),
                 )
-                lines.append(
-                    f"    {variable} = layers.{layer_name}({kwargs})({source})"
-                )
+                lines.append(f"    {variable} = layers.{layer_name}({kwargs})({source})")
             elif definition == "recurrent.bidirectional":
                 cell = str(parameters.get("cell", "lstm"))
                 inner_name, inner_kwargs = self._recurrent_kwargs(
@@ -1518,7 +1497,9 @@ class KerasSourceExporter(SourceExporter):
                 lines.append(f"    {variable} = {current}")
             elif definition == "transformer.feed_forward":
                 source_dimension = f"int({source}.shape[-1])"
-                hidden_dimension = f"{source_dimension} * {int(parameters.get('ffn_multiplier', 4))!r}"
+                hidden_dimension = (
+                    f"{source_dimension} * {int(parameters.get('ffn_multiplier', 4))!r}"
+                )
                 current = f"{variable}_expand"
                 expand_kwargs = self._constructor_kwargs(
                     parameters,
@@ -1693,14 +1674,19 @@ class KerasSourceExporter(SourceExporter):
                             f"    {feed_forward} = GeluActivation(name={node.id + suffix + '_ffn_activation'!r})({feed_forward})",
                         )
                     if not pre_norm:
-                        lines[-1] = f"    {next_current} = layers.LayerNormalization({output_norm_kwargs})({ffn_residual})"
+                        lines[-1] = (
+                            f"    {next_current} = layers.LayerNormalization({output_norm_kwargs})({ffn_residual})"
+                        )
                     current = next_current
                 lines.append(f"    {variable} = {current}")
             elif definition == "transformer.residual":
                 lines.append(
                     f"    {variable} = layers.Add({self._constructor_kwargs(parameters, graph, {'name': node.id})})([{', '.join(inputs)}])"
                 )
-            elif definition == "transformer.attention_mask" or manifest.semantic_role == "output_adapter":
+            elif (
+                definition == "transformer.attention_mask"
+                or manifest.semantic_role == "output_adapter"
+            ):
                 lines.append(
                     f"    {variable} = layers.Activation('linear', {self._constructor_kwargs(parameters, graph, {'name': node.id})})({source})"
                 )
@@ -1715,9 +1701,7 @@ class KerasSourceExporter(SourceExporter):
             if not output_ports:
                 raise ValueError(f"No enabled Keras output port registered for {definition}")
             if len(output_ports) > 1:
-                lines.append(
-                    f"    {variable}_outputs = {variable}"
-                )
+                lines.append(f"    {variable}_outputs = {variable}")
                 for index, port in enumerate(output_ports):
                     port_variables[(item.node_id, port.id)] = f"{variable}_outputs[{index}]"
                 variables[item.node_id] = f"{variable}_outputs[0]"

@@ -43,6 +43,7 @@ from services.runtime_controller import RuntimeController
 
 LOGGER = logging.getLogger(__name__)
 
+
 ###############################################################################
 def _log_startup_stage(stage: str, started: float) -> None:
     LOGGER.debug(
@@ -50,6 +51,7 @@ def _log_startup_stage(stage: str, started: float) -> None:
         stage,
         round((time.perf_counter() - started) * 1000, 1),
     )
+
 
 ###############################################################################
 @asynccontextmanager
@@ -90,9 +92,11 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
             database_configuration.dispose()
             LOGGER.info("Application shutdown complete")
 
+
 ###############################################################################
 def _client_build_available() -> bool:
     return (common_path.FRONTEND_DIST_ROOT / "index.html").is_file()
+
 
 ###############################################################################
 def _resolve_client_file(full_path: str) -> Path | None:
@@ -102,9 +106,11 @@ def _resolve_client_file(full_path: str) -> Path | None:
         return None
     return requested_path if requested_path.is_file() else None
 
+
 ###############################################################################
 def _serve_client_root() -> FileResponse:
     return FileResponse(common_path.FRONTEND_DIST_ROOT / "index.html")
+
 
 ###############################################################################
 def _serve_client_path(full_path: str) -> FileResponse:
@@ -115,17 +121,21 @@ def _serve_client_path(full_path: str) -> FileResponse:
         raise HTTPException(status_code=404, detail="Static file not found")
     return _serve_client_root()
 
+
 ###############################################################################
 def _raise_unknown_api_root() -> None:
     raise HTTPException(status_code=404, detail="API route not found")
+
 
 ###############################################################################
 def _raise_unknown_api_route(_full_path: str) -> None:
     raise HTTPException(status_code=404, detail="API route not found")
 
+
 ###############################################################################
 def _redirect_root_to_docs() -> RedirectResponse:
     return RedirectResponse("/docs")
+
 
 ###############################################################################
 def _serve_runtime_configuration(request: Request) -> JSONResponse:
@@ -134,6 +144,7 @@ def _serve_runtime_configuration(request: Request) -> JSONResponse:
         {"api_base_url": runtime_configuration.api_base_url},
         headers={"Cache-Control": "no-store"},
     )
+
 
 ###############################################################################
 async def log_api_request(
@@ -160,7 +171,9 @@ async def log_api_request(
         return await call_next(request)
     else:
         started = time.perf_counter()
-        database_configuration: DatabaseConfigurationService = request.app.state.database_configuration
+        database_configuration: DatabaseConfigurationService = (
+            request.app.state.database_configuration
+        )
         is_database_configuration_route = request.url.path.startswith("/api/settings/database")
         request_entered = False
         try:
@@ -169,7 +182,9 @@ async def log_api_request(
                 request_entered = True
                 if not database_configuration.available:
                     response = JSONResponse(
-                        {"detail": "The configured database is unavailable. Check Database settings and try again."},
+                        {
+                            "detail": "The configured database is unavailable. Check Database settings and try again."
+                        },
                         status_code=503,
                     )
                 elif request.method in {"POST", "PUT", "PATCH", "DELETE"}:
@@ -190,8 +205,10 @@ async def log_api_request(
         finally:
             if request_entered:
                 await database_configuration.leave_request()
-        log_level = logging.ERROR if response.status_code >= 500 else (
-            logging.WARNING if response.status_code >= 400 else logging.DEBUG
+        log_level = (
+            logging.ERROR
+            if response.status_code >= 500
+            else (logging.WARNING if response.status_code >= 400 else logging.DEBUG)
         )
         LOGGER.log(
             log_level,
@@ -208,6 +225,7 @@ async def log_api_request(
         response.headers["Access-Control-Allow-Headers"] = requested_headers or "*"
         response.headers["Vary"] = "Origin"
     return response
+
 
 ###############################################################################
 def create_app(

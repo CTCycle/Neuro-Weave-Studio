@@ -10,7 +10,15 @@ from common.logging_config import AccessLogFilter, configure_logging
 
 
 def _record(path: str, status: int) -> logging.LogRecord:
-    return logging.LogRecord("uvicorn.access", logging.INFO, "", 0, "%s %s %s %s %s", ("client", "GET", path, "1.1", status), None)
+    return logging.LogRecord(
+        "uvicorn.access",
+        logging.INFO,
+        "",
+        0,
+        "%s %s %s %s %s",
+        ("client", "GET", path, "1.1", status),
+        None,
+    )
 
 
 def test_access_filter_keeps_failures_and_debug_details(caplog: pytest.LogCaptureFixture) -> None:
@@ -32,7 +40,13 @@ def test_configuration_updates_level_without_duplicate_filter() -> None:
         configure_logging("DEBUG")
         configure_logging("WARNING")
         assert root.level == logging.WARNING
-        assert sum(isinstance(item, AccessLogFilter) for item in logging.getLogger("uvicorn.access").filters) == 1
+        assert (
+            sum(
+                isinstance(item, AccessLogFilter)
+                for item in logging.getLogger("uvicorn.access").filters
+            )
+            == 1
+        )
     finally:
         root.setLevel(original)
 
@@ -41,13 +55,18 @@ def test_api_request_levels(client: TestClient, caplog: pytest.LogCaptureFixture
     with caplog.at_level(logging.DEBUG, logger="app"):
         assert client.get("/api/settings").status_code == 200
         assert client.get("/api/no-such-route").status_code == 404
-    requests = [record for record in caplog.records if record.getMessage().startswith("api_request")]
+    requests = [
+        record for record in caplog.records if record.getMessage().startswith("api_request")
+    ]
     assert [(record.levelno, "status=200" in record.getMessage()) for record in requests] == [
-        (logging.DEBUG, True), (logging.WARNING, False)
+        (logging.DEBUG, True),
+        (logging.WARNING, False),
     ]
 
 
-def test_lifespan_disposes_database_when_startup_fails_before_controller(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_lifespan_disposes_database_when_startup_fails_before_controller(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import asyncio
     from types import SimpleNamespace
     from typing import Any
@@ -66,7 +85,9 @@ def test_lifespan_disposes_database_when_startup_fails_before_controller(monkeyp
         def dispose(self) -> None:
             disposed.append(True)
 
-    application: Any = SimpleNamespace(state=SimpleNamespace(database_configuration=FailingConfiguration()))
+    application: Any = SimpleNamespace(
+        state=SimpleNamespace(database_configuration=FailingConfiguration())
+    )
 
     async def run() -> None:
         async with app_module.lifespan(application):

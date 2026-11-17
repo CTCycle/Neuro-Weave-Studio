@@ -17,11 +17,13 @@ from domain.tensor import TensorSpec
 GRAPH_SCHEMA_VERSION = 6
 PROJECT_BUNDLE_FORMAT_VERSION = 7
 
+
 ###############################################################################
 ###############################################################################
 class Position(BaseModel):
     x: float = Field(allow_inf_nan=False)
     y: float = Field(allow_inf_nan=False)
+
 
 ###############################################################################
 class NodeInstance(BaseModel):
@@ -47,6 +49,7 @@ class NodeInstance(BaseModel):
     def serialize_parameters(self, value: dict[str, Any]) -> dict[str, Any]:
         return dict(value)
 
+
 ###############################################################################
 class EdgeInstance(BaseModel):
     id: str = Field(min_length=1, max_length=160, pattern=r"^[A-Za-z][A-Za-z0-9_.-]*$")
@@ -55,12 +58,14 @@ class EdgeInstance(BaseModel):
     target_node_id: str
     target_port_id: str
 
+
 ###############################################################################
 class OutputBinding(BaseModel):
     """A persisted, explicit model-output port selection."""
 
     node_id: str = Field(min_length=1, max_length=120)
     port_id: str = Field(min_length=1, max_length=80)
+
 
 ###############################################################################
 class KerasProfileConfiguration(BaseModel):
@@ -69,6 +74,7 @@ class KerasProfileConfiguration(BaseModel):
     compilation: CompilationPlan = Field(default_factory=CompilationPlan)
     mixed_precision: bool = False
     random_seed: int | None = 42
+
 
 ###############################################################################
 class TensorFlowNativeConfiguration(BaseModel):
@@ -81,6 +87,7 @@ class TensorFlowNativeConfiguration(BaseModel):
         )
     )
     random_seed: int | None = 42
+
 
 ###############################################################################
 class PyTorchNativeConfiguration(BaseModel):
@@ -95,6 +102,7 @@ class PyTorchNativeConfiguration(BaseModel):
     )
     random_seed: int | None = 42
 
+
 ###############################################################################
 class JaxNativeConfiguration(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -105,6 +113,7 @@ class JaxNativeConfiguration(BaseModel):
     )
     random_seed: int | None = 42
 
+
 ###############################################################################
 class NativeCompilationConfiguration(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -112,6 +121,7 @@ class NativeCompilationConfiguration(BaseModel):
     tensorflow: TensorFlowNativeConfiguration = Field(default_factory=TensorFlowNativeConfiguration)
     pytorch: PyTorchNativeConfiguration = Field(default_factory=PyTorchNativeConfiguration)
     jax: JaxNativeConfiguration = Field(default_factory=JaxNativeConfiguration)
+
 
 ###############################################################################
 class ModelConfiguration(BaseModel):
@@ -129,11 +139,13 @@ class ModelConfiguration(BaseModel):
         raw.setdefault("native", {})
         return raw
 
+
 ###############################################################################
 class ExportSettings(BaseModel):
     include_comments: bool = True
     include_shape_assertions: bool = True
     preferred_binary_format: str = "keras"
+
 
 ###############################################################################
 class ModelGraph(BaseModel):
@@ -158,6 +170,7 @@ class ModelGraph(BaseModel):
             raise ValueError("Edge IDs must be unique")
         return self
 
+
 ###############################################################################
 class ProjectCreate(BaseModel):
     name: str = Field(min_length=1, max_length=160)
@@ -165,6 +178,7 @@ class ProjectCreate(BaseModel):
     execution_backend: ExecutionBackend
     keras_enabled: bool = True
     graph: ModelGraph = Field(default_factory=ModelGraph)
+
 
 ###############################################################################
 class ProjectUpdate(BaseModel):
@@ -174,6 +188,7 @@ class ProjectUpdate(BaseModel):
     keras_enabled: bool = True
     graph: ModelGraph
     expected_revision: int = Field(ge=1)
+
 
 ###############################################################################
 class ProjectDocument(BaseModel):
@@ -188,6 +203,7 @@ class ProjectDocument(BaseModel):
     graph: ModelGraph
     validation_status: ValidationStatus
     generated_source: str | None = None
+
 
 ###############################################################################
 class ProjectSummary(BaseModel):
@@ -205,13 +221,16 @@ class ProjectSummary(BaseModel):
     edge_count: int = Field(ge=0)
     has_generated_source: bool = False
 
+
 ###############################################################################
 class ProjectListResponse(BaseModel):
     projects: list[ProjectSummary]
 
+
 ###############################################################################
 class ProjectDuplicateRequest(BaseModel):
     name: str | None = Field(default=None, max_length=160)
+
 
 ###############################################################################
 class ProjectExportBundle(BaseModel):
@@ -220,11 +239,13 @@ class ProjectExportBundle(BaseModel):
     exported_at: datetime = Field(default_factory=utc_now)
     project: ProjectCreate
 
+
 ###############################################################################
 class ShapeSummary(BaseModel):
     node_id: str
     outputs: dict[str, TensorSpec]
     parameter_count: int | None = None
+
 
 ###############################################################################
 def _empty_quantization_config(value: Any) -> bool:

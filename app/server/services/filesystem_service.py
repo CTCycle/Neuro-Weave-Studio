@@ -10,6 +10,7 @@ from domain.filesystem import FilesystemBrowseResponse, FilesystemEntry
 
 MAX_DIRECTORY_ENTRIES = 500
 
+
 ###############################################################################
 class FilesystemService:
     """Read-only local filesystem navigation for path-backed workflows."""
@@ -57,7 +58,10 @@ class FilesystemService:
                 if not is_dir:
                     if not include_files:
                         continue
-                    if normalized_extensions and child.suffix.casefold() not in normalized_extensions:
+                    if (
+                        normalized_extensions
+                        and child.suffix.casefold() not in normalized_extensions
+                    ):
                         continue
                 if len(entries) >= MAX_DIRECTORY_ENTRIES:
                     truncated = True

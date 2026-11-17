@@ -25,6 +25,7 @@ def _empty_any_mapping() -> dict[str, Any]:
 def _empty_string_mapping() -> dict[str, str]:
     return {}
 
+
 ###############################################################################
 @dataclass(frozen=True)
 class NodeEmitterContext:
@@ -51,6 +52,7 @@ class NodeRuntimeContext:
     normalized_parameters: Mapping[str, Any]
     runtime_services: Mapping[str, Any] = field(default_factory=_empty_any_mapping)
 
+
 ###############################################################################
 @dataclass(frozen=True)
 class EmissionResult:
@@ -69,6 +71,7 @@ class _EmitterRegistration:
     runtime: RuntimeEmitter | None = None
     authoritative: bool = False
     parameter_ids: frozenset[str] = frozenset()
+
 
 ###############################################################################
 class NodeEmitterRegistry:
@@ -115,9 +118,7 @@ class NodeEmitterRegistry:
     # -------------------------------------------------------------------------
     def resolve(self, adapter_id: str | None) -> Emitter:
         if not adapter_id or adapter_id not in self._emitters:
-            raise KeyError(
-                f"No node emitter '{adapter_id}' is registered for {self.backend_key}"
-            )
+            raise KeyError(f"No node emitter '{adapter_id}' is registered for {self.backend_key}")
         return self._emitters[adapter_id].emitter
 
     # -------------------------------------------------------------------------
@@ -127,9 +128,7 @@ class NodeEmitterRegistry:
     # -------------------------------------------------------------------------
     def has_authoritative(self, adapter_id: str | None) -> bool:
         return bool(
-            adapter_id
-            and adapter_id in self._emitters
-            and self._emitters[adapter_id].authoritative
+            adapter_id and adapter_id in self._emitters and self._emitters[adapter_id].authoritative
         )
 
     # -------------------------------------------------------------------------
@@ -212,12 +211,14 @@ class NodeEmitterRegistry:
         if errors:
             raise ValueError("\n".join(errors))
 
+
 ###############################################################################
 def safe_identifier(value: str, fallback: str = "value") -> str:
     candidate = re.sub(r"[^A-Za-z0-9_]", "_", value)
     if not candidate or candidate[0].isdigit() or keyword.iskeyword(candidate):
         candidate = f"{fallback}_{candidate}"
     return candidate
+
 
 ###############################################################################
 def render_structured_value(value: Any) -> str:
@@ -234,6 +235,7 @@ def safe_index_expression(value: Any) -> str:
     validate_safe_expression(expression)
     return expression
 
+
 ###############################################################################
 def layout_permutation(rank: int, *, to_channels_first: bool) -> tuple[int, ...]:
     if rank < 3:
@@ -241,6 +243,7 @@ def layout_permutation(rank: int, *, to_channels_first: bool) -> tuple[int, ...]
     if to_channels_first:
         return (0, rank - 1, *range(1, rank - 1))
     return (0, *range(2, rank), 1)
+
 
 ###############################################################################
 def emit_multi_output_assignment(

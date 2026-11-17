@@ -72,11 +72,7 @@ class _ExportCapabilityBuilder:
         options: list[ExportOptionDefinition] | None = None,
         compatibility: str = "Current project revision",
     ) -> None:
-        is_available = (
-            self.valid
-            if available is _DEFAULT_EXPORT_SETTING
-            else cast(bool, available)
-        )
+        is_available = self.valid if available is _DEFAULT_EXPORT_SETTING else cast(bool, available)
         runtime_api = (
             self.profile_api if api is _DEFAULT_EXPORT_SETTING else cast(RuntimeApi | None, api)
         )
@@ -110,7 +106,6 @@ class _ExportCapabilityBuilder:
 
 ###############################################################################
 class ExportService:
-
     # -------------------------------------------------------------------------
     def __init__(
         self,
@@ -306,11 +301,7 @@ class ExportService:
             onnx_dependencies.append("tf2onnx")
         onnx_missing = _missing_packages(onnx_dependencies)
         onnx_available = valid and profile_available and not onnx_missing
-        onnx_reason_code = (
-            "dependency_missing"
-            if onnx_missing
-            else keras_reason_code
-        )
+        onnx_reason_code = "dependency_missing" if onnx_missing else keras_reason_code
         onnx_reason = (
             f"Install {', '.join(onnx_missing)} to enable verified ONNX export."
             if onnx_missing
@@ -471,6 +462,7 @@ class ExportService:
         )
         return formats
 
+
 ###############################################################################
 def _filename_option() -> ExportOptionDefinition:
     return ExportOptionDefinition(
@@ -481,6 +473,7 @@ def _filename_option() -> ExportOptionDefinition:
         description="Server sanitizes the stem and derives the extension from the selected format.",
     )
 
+
 ###############################################################################
 def _backend_package(backend: ExecutionBackend) -> str:
     return {
@@ -488,6 +481,7 @@ def _backend_package(backend: ExecutionBackend) -> str:
         ExecutionBackend.TENSORFLOW: "tensorflow",
         ExecutionBackend.JAX: "jax",
     }[backend]
+
 
 ###############################################################################
 def _missing_packages(packages: list[str]) -> list[str]:
@@ -505,6 +499,7 @@ def _missing_packages(packages: list[str]) -> list[str]:
         if not installed:
             missing.append(package)
     return missing
+
 
 ###############################################################################
 def _runtime_reason(status: object, label: str) -> tuple[str, str]:

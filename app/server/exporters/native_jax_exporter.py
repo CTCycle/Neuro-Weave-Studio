@@ -350,7 +350,9 @@ class NativeJaxSourceExporter(SourceExporter):
     # -------------------------------------------------------------------------
     @staticmethod
     def _initializer_expression(value: object, default: str) -> str:
-        identifier = cast(dict[str, Any], value).get("id", default) if isinstance(value, dict) else value
+        identifier = (
+            cast(dict[str, Any], value).get("id", default) if isinstance(value, dict) else value
+        )
         init_name = {
             "ones": "ones",
             "random_normal": "normal",
@@ -403,7 +405,9 @@ class NativeJaxSourceExporter(SourceExporter):
 
     # -------------------------------------------------------------------------
     @staticmethod
-    def _spatial_pairs(parameters: dict[str, Any], key: str, dimensions: int) -> tuple[tuple[int, int], ...]:
+    def _spatial_pairs(
+        parameters: dict[str, Any], key: str, dimensions: int
+    ) -> tuple[tuple[int, int], ...]:
         value = parameters.get(key)
         if not isinstance(value, list) or len(cast(list[Any], value)) != dimensions:
             raise ValueError(f"JAX {key} expects {dimensions} pairs")
@@ -412,7 +416,10 @@ class NativeJaxSourceExporter(SourceExporter):
             if (
                 not isinstance(item, list)
                 or len(cast(list[Any], item)) != 2
-                or any(not isinstance(entry, int) or isinstance(entry, bool) or entry < 0 for entry in cast(list[Any], item))
+                or any(
+                    not isinstance(entry, int) or isinstance(entry, bool) or entry < 0
+                    for entry in cast(list[Any], item)
+                )
             ):
                 raise ValueError(f"JAX {key} expects non-negative pairs")
             pair = cast(list[Any], item)
@@ -445,11 +452,7 @@ class NativeJaxSourceExporter(SourceExporter):
             "",
             "import functools",
             "import jax",
-            *(
-                ["jax.config.update('jax_enable_x64', True)"]
-                if requires_int64_output
-                else []
-            ),
+            *(["jax.config.update('jax_enable_x64', True)"] if requires_int64_output else []),
             "import jax.numpy as jnp",
             "import optax",
             "from flax import linen as nn",
@@ -551,10 +554,7 @@ class NativeJaxSourceExporter(SourceExporter):
             source_spec = summaries.get(item.input_node_ids[0]) if item.input_node_ids else None
             manifest = catalog.get(definition, node.definition_version)
             mapping = manifest.implementations.get("jax")
-            if (
-                mapping is not None
-                and emitter_registry.has_authoritative(mapping.adapter)
-            ):
+            if mapping is not None and emitter_registry.has_authoritative(mapping.adapter):
                 output_ports = [
                     port
                     for port in materialized_outputs(manifest, params)
@@ -620,7 +620,9 @@ class NativeJaxSourceExporter(SourceExporter):
                 expression = self._index_expression(params.get("expression", ":"))
                 lines.append(f"        {name} = {expression.replace('x', source, 1)}")
             elif definition == "merge.average":
-                lines.append(f"        {name} = jnp.stack([{', '.join(source_vars)}], axis=0).sum(axis=0) / {len(source_vars)!r}")
+                lines.append(
+                    f"        {name} = jnp.stack([{', '.join(source_vars)}], axis=0).sum(axis=0) / {len(source_vars)!r}"
+                )
             elif definition == "merge.split":
                 lines.append(
                     f"        {name} = jnp.split({source}, {int(params.get('sections', 2))!r}, axis={int(params.get('axis', -1))!r})"
@@ -687,7 +689,9 @@ class NativeJaxSourceExporter(SourceExporter):
                 )
                 lines.append(f"        {name}_scale_shape = [1] * {source}.ndim")
                 lines.append(f"        {name}_scale_shape[{axis}] = -1")
-                lines.append(f"        {name} = {name} * {name}_scale.reshape(tuple({name}_scale_shape))")
+                lines.append(
+                    f"        {name} = {name} * {name}_scale.reshape(tuple({name}_scale_shape))"
+                )
             elif definition == "layer.unit_norm":
                 axis = int(params.get("axis", -1))
                 lines.append(
@@ -800,20 +804,30 @@ class NativeJaxSourceExporter(SourceExporter):
             elif definition in {"conv.conv3d", "conv.depthwise", "conv.separable"}:
                 dimensions = 3 if definition == "conv.conv3d" else int(params.get("dimensions", 2))
                 if source_spec is None or source_spec.rank != dimensions + 2:
-                    raise ValueError(f"Native JAX {definition} node {node.id} expects a rank {dimensions + 2} input")
+                    raise ValueError(
+                        f"Native JAX {definition} node {node.id} expects a rank {dimensions + 2} input"
+                    )
                 data_format = str(params.get("data_format", "channels_last"))
                 channel_index = dimensions + 1 if data_format == "channels_last" else 1
                 input_channels = self._static_dimension(source_spec, channel_index)
                 if input_channels is None:
-                    raise ValueError(f"Native JAX {definition} node {node.id} requires known input channels")
+                    raise ValueError(
+                        f"Native JAX {definition} node {node.id} requires known input channels"
+                    )
                 if data_format == "channels_first":
-                    lines.append(f"        {name}_input = {source}.transpose(0, *range(2, {dimensions + 2}), 1)")
+                    lines.append(
+                        f"        {name}_input = {source}.transpose(0, *range(2, {dimensions + 2}), 1)"
+                    )
                 else:
                     lines.append(f"        {name}_input = {source}")
                 padding = str(params.get("padding", "same")).upper()
-                kernel_size = self._spatial_values(params, "kernel_size", dimensions, [3] * dimensions)
+                kernel_size = self._spatial_values(
+                    params, "kernel_size", dimensions, [3] * dimensions
+                )
                 strides = self._spatial_values(params, "strides", dimensions, [1] * dimensions)
-                dilation = self._spatial_values(params, "dilation_rate", dimensions, [1] * dimensions)
+                dilation = self._spatial_values(
+                    params, "dilation_rate", dimensions, [1] * dimensions
+                )
                 use_bias = bool(params.get("use_bias", True))
                 if definition == "conv.conv3d":
                     lines.append(
@@ -834,23 +848,35 @@ class NativeJaxSourceExporter(SourceExporter):
                         f"        {name} = nn.Conv(features={int(params.get('filters', 32))}, kernel_size={((1,) * dimensions)!r}, strides={((1,) * dimensions)!r}, padding='VALID', use_bias={use_bias!r}, name={name!r})({name}_depthwise)"
                     )
                 if data_format == "channels_first":
-                    lines.append(f"        {name} = {name}.transpose(0, {dimensions + 1}, *range(1, {dimensions + 1}))")
+                    lines.append(
+                        f"        {name} = {name}.transpose(0, {dimensions + 1}, *range(1, {dimensions + 1}))"
+                    )
                 activation = str(params.get("activation", "linear"))
                 if activation != "linear":
                     lines.append(f"        {name} = {self._activation(activation)}({name})")
             elif definition == "conv.transposed":
                 dimensions = int(params.get("dimensions", 2))
                 if source_spec is None or source_spec.rank != dimensions + 2:
-                    raise ValueError(f"Native JAX transposed convolution node {node.id} expects a rank {dimensions + 2} input")
+                    raise ValueError(
+                        f"Native JAX transposed convolution node {node.id} expects a rank {dimensions + 2} input"
+                    )
                 data_format = str(params.get("data_format", "channels_last"))
                 if data_format == "channels_first":
-                    lines.append(f"        {name}_input = {source}.transpose(0, *range(2, {dimensions + 2}), 1)")
+                    lines.append(
+                        f"        {name}_input = {source}.transpose(0, *range(2, {dimensions + 2}), 1)"
+                    )
                 else:
                     lines.append(f"        {name}_input = {source}")
-                kernel_size = self._spatial_values(params, "kernel_size", dimensions, [3] * dimensions)
+                kernel_size = self._spatial_values(
+                    params, "kernel_size", dimensions, [3] * dimensions
+                )
                 strides = self._spatial_values(params, "strides", dimensions, [1] * dimensions)
-                dilation = self._spatial_values(params, "dilation_rate", dimensions, [1] * dimensions)
-                output_padding = self._spatial_nonnegative(params, "output_padding", dimensions, [0] * dimensions)
+                dilation = self._spatial_values(
+                    params, "dilation_rate", dimensions, [1] * dimensions
+                )
+                output_padding = self._spatial_nonnegative(
+                    params, "output_padding", dimensions, [0] * dimensions
+                )
                 padding = str(params.get("padding", "valid")).upper()
                 lines.append(
                     f"        {name} = nn.ConvTranspose(features={int(params.get('filters', 32))}, kernel_size={kernel_size!r}, strides={strides!r}, padding={padding!r}, kernel_dilation={dilation!r}, use_bias={bool(params.get('use_bias', True))!r}, name={name!r})({name}_input)"
@@ -859,7 +885,9 @@ class NativeJaxSourceExporter(SourceExporter):
                     pad_width = [(0, 0), *[(0, value) for value in output_padding], (0, 0)]
                     lines.append(f"        {name} = jnp.pad({name}, {pad_width!r})")
                 if data_format == "channels_first":
-                    lines.append(f"        {name} = {name}.transpose(0, {dimensions + 1}, *range(1, {dimensions + 1}))")
+                    lines.append(
+                        f"        {name} = {name}.transpose(0, {dimensions + 1}, *range(1, {dimensions + 1}))"
+                    )
                 activation = str(params.get("activation", "linear"))
                 if activation != "linear":
                     lines.append(f"        {name} = {self._activation(activation)}({name})")
@@ -938,7 +966,9 @@ class NativeJaxSourceExporter(SourceExporter):
                     float(params.get("dropout", 0.0)) != 0.0
                     or float(params.get("recurrent_dropout", 0.0)) != 0.0
                 ):
-                    raise ValueError("Native JAX recurrent export does not support recurrent dropout")
+                    raise ValueError(
+                        "Native JAX recurrent export does not support recurrent dropout"
+                    )
                 if (
                     params.get("go_backwards", False)
                     or params.get("stateful", False)
@@ -981,7 +1011,9 @@ class NativeJaxSourceExporter(SourceExporter):
                     if merge_mode not in {"sum", "mul", "concat", "ave"}:
                         raise ValueError(f"Unsupported bidirectional merge mode: {merge_mode}")
                     if params.get("return_state", False):
-                        raise ValueError("Native JAX bidirectional export does not expose recurrent state ports")
+                        raise ValueError(
+                            "Native JAX bidirectional export does not expose recurrent state ports"
+                        )
                     lines.append(
                         f"        {name}_forward = nn.RNN(nn.{cell_class}(features={units}), return_carry=False, name={name + '_forward'!r})({source})"
                     )
@@ -993,9 +1025,7 @@ class NativeJaxSourceExporter(SourceExporter):
                     elif merge_mode == "mul":
                         lines.append(f"        {name} = {name}_forward * {name}_backward")
                     elif merge_mode == "ave":
-                        lines.append(
-                            f"        {name} = ({name}_forward + {name}_backward) / 2.0"
-                        )
+                        lines.append(f"        {name} = ({name}_forward + {name}_backward) / 2.0")
                     else:
                         lines.append(
                             f"        {name} = jnp.concatenate([{name}_forward, {name}_backward], axis=-1)"
@@ -1006,7 +1036,9 @@ class NativeJaxSourceExporter(SourceExporter):
                     if str(params.get("merge_mode", "concat")) != "concat":
                         raise ValueError("Recurrent stack merge_mode must remain concat")
                     if params.get("return_state", False):
-                        raise ValueError("Native JAX recurrent stack does not expose recurrent state ports")
+                        raise ValueError(
+                            "Native JAX recurrent stack does not expose recurrent state ports"
+                        )
                     layers = int(params.get("layers", 2))
                     if layers < 1:
                         raise ValueError("Recurrent stack layers must be positive")
@@ -1039,10 +1071,14 @@ class NativeJaxSourceExporter(SourceExporter):
                     or query_spec.rank != 3
                     or context_spec.rank != 3
                 ):
-                    raise ValueError(f"Native JAX attention node {node.id} requires rank-3 query and context inputs")
+                    raise ValueError(
+                        f"Native JAX attention node {node.id} requires rank-3 query and context inputs"
+                    )
                 query_dimension = self._static_dimension(query_spec, -1)
                 if query_dimension is None:
-                    raise ValueError(f"Native JAX attention node {node.id} requires a known query embedding dimension")
+                    raise ValueError(
+                        f"Native JAX attention node {node.id} requires a known query embedding dimension"
+                    )
                 raw_output_shape = params.get("output_shape")
                 if raw_output_shape is None:
                     output_shape = None
@@ -1051,12 +1087,16 @@ class NativeJaxSourceExporter(SourceExporter):
                     output_shape = (int(raw_output_shape),)
                     output_dimension = int(raw_output_shape)
                 elif isinstance(raw_output_shape, (list, tuple)) and raw_output_shape:
-                    output_shape = tuple(int(value) for value in cast(list[Any] | tuple[Any, ...], raw_output_shape))
+                    output_shape = tuple(
+                        int(value) for value in cast(list[Any] | tuple[Any, ...], raw_output_shape)
+                    )
                     output_dimension = 1
                     for value in output_shape:
                         output_dimension *= value
                 else:
-                    raise ValueError(f"Native JAX attention node {node.id} has an invalid output_shape")
+                    raise ValueError(
+                        f"Native JAX attention node {node.id} has an invalid output_shape"
+                    )
                 heads = int(params.get("num_heads", 8))
                 key_dimension = int(params.get("key_dim", 64))
                 value_dimension = int(params.get("value_dim", key_dimension) or key_dimension)
@@ -1082,12 +1122,16 @@ class NativeJaxSourceExporter(SourceExporter):
                     )
             elif definition == "transformer.feed_forward":
                 if source_spec is None or source_spec.rank != 3:
-                    raise ValueError(f"Native JAX feed-forward node {node.id} requires a rank-3 input")
+                    raise ValueError(
+                        f"Native JAX feed-forward node {node.id} requires a rank-3 input"
+                    )
                 if float(params.get("dropout", 0.0)) != 0.0:
                     raise ValueError("Native JAX feed-forward export supports dropout=0 only")
                 input_dimension = self._static_dimension(source_spec, -1)
                 if input_dimension is None:
-                    raise ValueError(f"Native JAX feed-forward node {node.id} requires a known embedding dimension")
+                    raise ValueError(
+                        f"Native JAX feed-forward node {node.id} requires a known embedding dimension"
+                    )
                 hidden_dimension = input_dimension * int(params.get("ffn_multiplier", 4))
                 activation = str(params.get("activation", "gelu"))
                 lines.append(
@@ -1098,7 +1142,11 @@ class NativeJaxSourceExporter(SourceExporter):
                 lines.append(
                     f"        {name} = nn.Dense(features={input_dimension}, name={name + '_project'!r})({name})"
                 )
-            elif definition in {"transformer.encoder_block", "transformer.decoder_block", "transformer.stack"}:
+            elif definition in {
+                "transformer.encoder_block",
+                "transformer.decoder_block",
+                "transformer.stack",
+            }:
                 query = source_by_port.get("query", source)
                 context = source_by_port.get("context", query)
                 query_spec = source_spec
@@ -1110,12 +1158,20 @@ class NativeJaxSourceExporter(SourceExporter):
                     elif binding.target_port_id == "context":
                         context_spec = binding_spec
                 if query_spec is None or query_spec.rank != 3:
-                    raise ValueError(f"Native JAX {definition} node {node.id} requires a rank-3 query input")
-                if definition == "transformer.decoder_block" and (context_spec is None or context_spec.rank != 3):
-                    raise ValueError(f"Native JAX {definition} node {node.id} requires a rank-3 context input")
+                    raise ValueError(
+                        f"Native JAX {definition} node {node.id} requires a rank-3 query input"
+                    )
+                if definition == "transformer.decoder_block" and (
+                    context_spec is None or context_spec.rank != 3
+                ):
+                    raise ValueError(
+                        f"Native JAX {definition} node {node.id} requires a rank-3 context input"
+                    )
                 query_dimension = self._static_dimension(query_spec, -1)
                 if query_dimension is None:
-                    raise ValueError(f"Native JAX {definition} node {node.id} requires a known query dimension")
+                    raise ValueError(
+                        f"Native JAX {definition} node {node.id} requires a known query dimension"
+                    )
                 layer_count = int(params.get("layers", 1))
                 if layer_count < 1:
                     raise ValueError("Transformer block layers must be positive")
@@ -1153,7 +1209,9 @@ class NativeJaxSourceExporter(SourceExporter):
                             f"        {prefix}_attention = nn.Dense(features={query_dimension}, name={prefix + '_self_output'!r})({prefix}_self_attended)"
                         )
                         attention_residual = f"{prefix}_attention_residual"
-                        lines.append(f"        {attention_residual} = {current} + {prefix}_attention")
+                        lines.append(
+                            f"        {attention_residual} = {current} + {prefix}_attention"
+                        )
                         norm_name = "ffn_norm" if pre_norm else "attention_norm"
                         ffn_input = f"{prefix}_ffn_input"
                         lines.append(
@@ -1184,7 +1242,9 @@ class NativeJaxSourceExporter(SourceExporter):
                             f"        {prefix}_self_attention = nn.Dense(features={query_dimension}, name={prefix + '_self_output'!r})({prefix}_self_attended)"
                         )
                         self_residual = f"{prefix}_self_residual"
-                        lines.append(f"        {self_residual} = {current} + {prefix}_self_attention")
+                        lines.append(
+                            f"        {self_residual} = {current} + {prefix}_self_attention"
+                        )
                         current_self = f"{prefix}_current_self"
                         if pre_norm:
                             lines.append(f"        {current_self} = {self_residual}")
@@ -1215,7 +1275,9 @@ class NativeJaxSourceExporter(SourceExporter):
                             f"        {prefix}_cross_attention = nn.Dense(features={query_dimension}, name={prefix + '_cross_output'!r})({prefix}_cross_attended)"
                         )
                         cross_residual = f"{prefix}_cross_residual"
-                        lines.append(f"        {cross_residual} = {current_self} + {prefix}_cross_attention")
+                        lines.append(
+                            f"        {cross_residual} = {current_self} + {prefix}_cross_attention"
+                        )
                         current_cross = f"{prefix}_current_cross"
                         if pre_norm:
                             lines.append(f"        {current_cross} = {cross_residual}")
@@ -1234,7 +1296,9 @@ class NativeJaxSourceExporter(SourceExporter):
                         f"        {prefix}_feed_forward = nn.Dense(features={hidden_dimension}, name={prefix + '_expand'!r})({ffn_input})"
                     )
                     if activation != "linear":
-                        lines.append(f"        {prefix}_feed_forward = {self._activation(activation)}({prefix}_feed_forward)")
+                        lines.append(
+                            f"        {prefix}_feed_forward = {self._activation(activation)}({prefix}_feed_forward)"
+                        )
                     lines.append(
                         f"        {prefix}_feed_forward = nn.Dense(features={query_dimension}, name={prefix + '_project'!r})({prefix}_feed_forward)"
                     )
@@ -1252,7 +1316,9 @@ class NativeJaxSourceExporter(SourceExporter):
             elif definition == "transformer.positional_encoding":
                 if str(params.get("mode", "sinusoidal")) == "learned":
                     if source_spec is None or source_spec.rank != 3:
-                        raise ValueError(f"Native JAX positional encoding node {node.id} requires a rank-3 input")
+                        raise ValueError(
+                            f"Native JAX positional encoding node {node.id} requires a rank-3 input"
+                        )
                     sequence_length = self._static_dimension(source_spec, 1)
                     feature_dimension = self._static_dimension(source_spec, 2)
                     if sequence_length is None or feature_dimension is None:
@@ -1310,7 +1376,9 @@ class NativeJaxSourceExporter(SourceExporter):
             else:
                 port_variables[(item.node_id, output_ports[0].id)] = name
                 variables[item.node_id] = name
-        outputs = [port_variables[(binding.node_id, binding.port_id)] for binding in ir.output_bindings]
+        outputs = [
+            port_variables[(binding.node_id, binding.port_id)] for binding in ir.output_bindings
+        ]
         result = outputs[0] if len(outputs) == 1 else "(" + ", ".join(outputs) + ")"
         trace_entries: list[str] = []
         for trace_item in ir.ordered_nodes:
@@ -1327,9 +1395,7 @@ class NativeJaxSourceExporter(SourceExporter):
                 if condition_matches(port.enabled_when, nodes[trace_item.node_id].parameters)
                 if (trace_item.node_id, port.id) in port_variables
             )
-            trace_entries.append(
-                f"{trace_item.node_id!r}: {{'outputs': {{{trace_ports}}}}}"
-            )
+            trace_entries.append(f"{trace_item.node_id!r}: {{'outputs': {{{trace_ports}}}}}")
         trace = "{" + ", ".join(trace_entries) + "}"
         lines.append(f"        if return_intermediates: return {result}, {trace}")
         lines.append(f"        return {result}")
@@ -1341,7 +1407,11 @@ class NativeJaxSourceExporter(SourceExporter):
         native = graph.model_configuration.native.jax
         optimizer_value = native.compilation.optimizer
         optimizer_option = next(
-            (option for option in compilation_catalog.optimizers if option.id == optimizer_value.id),
+            (
+                option
+                for option in compilation_catalog.optimizers
+                if option.id == optimizer_value.id
+            ),
             None,
         )
         if optimizer_option is None:

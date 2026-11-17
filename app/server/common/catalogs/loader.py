@@ -13,6 +13,7 @@ RESOURCE_ROOT = Path(__file__).resolve().parents[2] / "resources" / "nodes"
 CATALOG_EXTENSION_PATH = RESOURCE_ROOT.parent / "catalog_extensions.json"
 PARAMETER_SURFACE_PATH = RESOURCE_ROOT.parent / "parameter_surfaces.json"
 
+
 ###############################################################################
 def _expand_parameter_groups(
     raw: dict[str, Any], parameter_groups: dict[str, list[dict[str, Any]]]
@@ -68,6 +69,7 @@ def _expand_parameter_groups(
     item["parameters"] = [*expanded, *explicit_parameters]
     return item
 
+
 ###############################################################################
 def _enrich_manifest_parameters(
     raw: dict[str, Any],
@@ -94,6 +96,7 @@ def _enrich_manifest_parameters(
         item.setdefault("semantic_role", "operation")
     return item
 
+
 ###############################################################################
 def _output_task_hint(node_id: str) -> str | None:
     return {
@@ -105,6 +108,7 @@ def _output_task_hint(node_id: str) -> str | None:
         "output.detection": "detection",
         "output.custom": "generic",
     }.get(node_id)
+
 
 ###############################################################################
 def _merge_manifest_data(
@@ -162,6 +166,7 @@ def _merge_manifest_data(
             implementations[implementation] = mapping
         item["implementations"] = implementations
     return item
+
 
 ###############################################################################
 def _expand_operation_spec(spec: dict[str, Any]) -> dict[str, Any]:
@@ -234,6 +239,7 @@ def _expand_operation_spec(spec: dict[str, Any]) -> dict[str, Any]:
         "documentation_ref": "assets/docs/nodes/mathematical_operations.md",
     }
 
+
 ###############################################################################
 def _catalog_extensions() -> dict[str, Any]:
     if not CATALOG_EXTENSION_PATH.exists():
@@ -242,6 +248,7 @@ def _catalog_extensions() -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise RuntimeError("Catalog extension data must be an object")
     return cast(dict[str, Any], raw)
+
 
 ###############################################################################
 def _parameter_surface_catalog() -> dict[str, list[dict[str, Any]]]:
@@ -268,6 +275,7 @@ def _parameter_surface_catalog() -> dict[str, list[dict[str, Any]]]:
         ]
     return surfaces
 
+
 ###############################################################################
 def _parameter_group_catalog(
     extensions: dict[str, Any],
@@ -283,9 +291,7 @@ def _parameter_group_catalog(
         typed_values = cast(list[object], values)
         if any(not isinstance(value, dict) for value in typed_values):
             raise RuntimeError(f"Parameter group '{group_id}' contains a non-object definition")
-        groups[group_id] = [
-            dict(cast(dict[str, Any], value)) for value in typed_values
-        ]
+        groups[group_id] = [dict(cast(dict[str, Any], value)) for value in typed_values]
     raw_assignments = extensions.get("parameter_group_assignments", {})
     if not isinstance(raw_assignments, dict):
         raise RuntimeError("parameter_group_assignments must be an object")
@@ -296,6 +302,7 @@ def _parameter_group_catalog(
             raise RuntimeError("Each parameter group assignment must be a list")
         assignments[node_id] = [str(reference) for reference in cast(list[object], references)]
     return groups, assignments
+
 
 ###############################################################################
 def _combined_override(
@@ -323,9 +330,9 @@ def _combined_override(
         result["implementations"] = implementations
     return result
 
+
 ###############################################################################
 class NodeCatalog:
-
     # -------------------------------------------------------------------------
     def __init__(self, manifests: list[NodeManifest]) -> None:
         self._manifests = sorted(manifests, key=lambda item: (item.category, item.display_name))
@@ -342,6 +349,7 @@ class NodeCatalog:
             return self._by_key[(definition_id, version)]
         except KeyError as exc:
             raise KeyError(f"Unknown node definition: {definition_id}@{version}") from exc
+
 
 ###############################################################################
 def get_node_catalog() -> NodeCatalog:

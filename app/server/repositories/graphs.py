@@ -29,7 +29,6 @@ from repositories.models import (
 
 ###############################################################################
 class GraphRepository:
-
     # -------------------------------------------------------------------------
     def __init__(self, session: Session) -> None:
         self._session = session
@@ -111,8 +110,7 @@ class GraphRepository:
                 for edge in edges
             ],
             output_bindings=[
-                OutputBinding.model_validate(item)
-                for item in settings.output_bindings_json
+                OutputBinding.model_validate(item) for item in settings.output_bindings_json
             ],
             model_configuration=ModelConfiguration.model_validate(
                 settings.model_configuration_json

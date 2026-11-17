@@ -19,7 +19,6 @@ from domain.runtime import RuntimeApi, RuntimeApiStatus, RuntimeDiscoveryState
 
 ###############################################################################
 class RuntimeService:
-
     # -------------------------------------------------------------------------
     def __init__(
         self,
@@ -51,7 +50,11 @@ class RuntimeService:
             ]
             available = any(item.available for item in matching)
             checking = any(item.state.value == "checking" for item in matching)
-            terminal = [item for item in matching if item.state.value in {"verified", "unavailable", "failed"}]
+            terminal = [
+                item
+                for item in matching
+                if item.state.value in {"verified", "unavailable", "failed"}
+            ]
             state = (
                 RuntimeDiscoveryState.CHECKING
                 if checking
@@ -63,16 +66,35 @@ class RuntimeService:
                 if terminal and len(terminal) == len(matching)
                 else RuntimeDiscoveryState.UNCHECKED
             )
-            source = "live" if any(item.source == "live" for item in matching) else "snapshot" if any(item.source == "snapshot" for item in matching) else "none"
-            checked_at = max((item.checked_at for item in matching if item.checked_at is not None), default=None)
-            runtime_apis.append(RuntimeApiStatus(
-                id=api,
-                available=available,
-                reason_code=None if available else next((item.reason_code for item in matching if not item.available and item.reason_code), None),
-                state=state,
-                source=source,
-                checked_at=checked_at,
-            ))
+            source = (
+                "live"
+                if any(item.source == "live" for item in matching)
+                else "snapshot"
+                if any(item.source == "snapshot" for item in matching)
+                else "none"
+            )
+            checked_at = max(
+                (item.checked_at for item in matching if item.checked_at is not None), default=None
+            )
+            runtime_apis.append(
+                RuntimeApiStatus(
+                    id=api,
+                    available=available,
+                    reason_code=None
+                    if available
+                    else next(
+                        (
+                            item.reason_code
+                            for item in matching
+                            if not item.available and item.reason_code
+                        ),
+                        None,
+                    ),
+                    state=state,
+                    source=source,
+                    checked_at=checked_at,
+                )
+            )
         return MetadataResponse(
             name=self._settings.app_name,
             version=self._settings.app_version,

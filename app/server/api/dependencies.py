@@ -36,9 +36,11 @@ from services.validation_service import ValidationService
 def get_catalog(request: Request) -> NodeCatalog:
     return cast(NodeCatalog, request.app.state.catalog)
 
+
 ###############################################################################
 def get_settings(request: Request) -> Settings:
     return cast(Settings, request.app.state.settings)
+
 
 ###############################################################################
 def get_repository_context(request: Request) -> RepositoryContext:
@@ -50,15 +52,18 @@ def get_repository_context(request: Request) -> RepositoryContext:
         )
     return cast(RepositoryContext, context)
 
+
 ###############################################################################
 def get_uow_factory(
     repository_context: RepositoryContext = Depends(get_repository_context),
 ) -> UnitOfWorkFactory:
     return repository_context.new_unit_of_work
 
+
 ###############################################################################
 def get_runtime_controller(request: Request) -> RuntimeController:
     return cast(RuntimeController, request.app.state.runtime_controller)
+
 
 ###############################################################################
 def get_compilation_catalog_provider(
@@ -66,12 +71,16 @@ def get_compilation_catalog_provider(
 ) -> CompilationCatalogProvider:
     return PersistentCompilationCatalogProvider(uow_factory)
 
+
 ###############################################################################
 def get_validation_service(
     catalog: NodeCatalog = Depends(get_catalog),
-    compilation_catalog_provider: CompilationCatalogProvider = Depends(get_compilation_catalog_provider),
+    compilation_catalog_provider: CompilationCatalogProvider = Depends(
+        get_compilation_catalog_provider
+    ),
 ) -> ValidationService:
     return ValidationService(catalog, compilation_catalog_provider)
+
 
 ###############################################################################
 def get_connection_validation_service(
@@ -80,16 +89,21 @@ def get_connection_validation_service(
 ) -> ConnectionValidationService:
     return ConnectionValidationService(catalog, validator)
 
+
 ###############################################################################
 def get_metric_service(
     uow_factory: UnitOfWorkFactory = Depends(get_uow_factory),
-    compilation_catalog_provider: CompilationCatalogProvider = Depends(get_compilation_catalog_provider),
+    compilation_catalog_provider: CompilationCatalogProvider = Depends(
+        get_compilation_catalog_provider
+    ),
 ) -> MetricService:
     return MetricService(uow_factory, compilation_catalog_provider)
+
 
 ###############################################################################
 def get_catalog_service(catalog: NodeCatalog = Depends(get_catalog)) -> CatalogService:
     return CatalogService(catalog)
+
 
 ###############################################################################
 def get_custom_node_service(
@@ -98,9 +112,11 @@ def get_custom_node_service(
 ) -> CustomNodeService:
     return CustomNodeService(uow_factory, catalog)
 
+
 ###############################################################################
 def get_filesystem_service() -> FilesystemService:
     return FilesystemService()
+
 
 ###############################################################################
 def get_dataset_service(
@@ -108,13 +124,17 @@ def get_dataset_service(
 ) -> DatasetService:
     return DatasetService(uow_factory)
 
+
 ###############################################################################
 def get_runtime_service(
     settings: Settings = Depends(get_settings),
     controller: RuntimeController = Depends(get_runtime_controller),
-    compilation_catalog_provider: CompilationCatalogProvider = Depends(get_compilation_catalog_provider),
+    compilation_catalog_provider: CompilationCatalogProvider = Depends(
+        get_compilation_catalog_provider
+    ),
 ) -> RuntimeService:
     return RuntimeService(settings, controller.backend_statuses, compilation_catalog_provider)
+
 
 ###############################################################################
 def get_project_service(
@@ -123,19 +143,24 @@ def get_project_service(
 ) -> ProjectService:
     return ProjectService(uow_factory, validator)
 
+
 ###############################################################################
 def get_keras_import_service(
     project_service: ProjectService = Depends(get_project_service),
 ) -> KerasImportService:
     return KerasImportService(project_service)
 
+
 ###############################################################################
 def get_compilation_service(
     catalog: NodeCatalog = Depends(get_catalog),
     validator: ValidationService = Depends(get_validation_service),
-    compilation_catalog_provider: CompilationCatalogProvider = Depends(get_compilation_catalog_provider),
+    compilation_catalog_provider: CompilationCatalogProvider = Depends(
+        get_compilation_catalog_provider
+    ),
 ) -> CompilationService:
     return CompilationService(catalog, validator, compilation_catalog_provider)
+
 
 ###############################################################################
 def get_export_service(
@@ -153,6 +178,7 @@ def get_export_service(
         validation_service=validation_service,
     )
 
+
 ###############################################################################
 def get_job_service(
     project_service: ProjectService = Depends(get_project_service),
@@ -160,9 +186,14 @@ def get_job_service(
     settings: Settings = Depends(get_settings),
     validator: ValidationService = Depends(get_validation_service),
     exports: ExportService = Depends(get_export_service),
-    compilation_catalog_provider: CompilationCatalogProvider = Depends(get_compilation_catalog_provider),
+    compilation_catalog_provider: CompilationCatalogProvider = Depends(
+        get_compilation_catalog_provider
+    ),
 ) -> JobService:
-    return JobService(project_service, controller, settings, validator, exports, compilation_catalog_provider)
+    return JobService(
+        project_service, controller, settings, validator, exports, compilation_catalog_provider
+    )
+
 
 ###############################################################################
 def get_tensor_inspection_service(

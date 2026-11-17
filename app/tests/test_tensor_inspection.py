@@ -37,7 +37,10 @@ class _ReadBeforeSessionReplace:
 
     def __call__(self, source: str | Path, destination: str | Path) -> None:
         metadata = self.root / self.session_id / "session.json"
-        assert TensorInspectionSession.model_validate_json(metadata.read_text(encoding="utf-8")).id == self.session_id
+        assert (
+            TensorInspectionSession.model_validate_json(metadata.read_text(encoding="utf-8")).id
+            == self.session_id
+        )
         self.read_during_replace = True
         self.replace(source, destination)
 
@@ -118,7 +121,9 @@ def trace_values() -> tuple[dict[str, dict[str, np.ndarray]], np.ndarray]:
 
 
 ###############################################################################
-def create_bundle(output_root: Path, *, trace: dict[str, dict[str, np.ndarray]] | None = None) -> str:
+def create_bundle(
+    output_root: Path, *, trace: dict[str, dict[str, np.ndarray]] | None = None
+) -> str:
     graph = inspection_graph()
     default_trace, inputs = trace_values()
     result = persist_inspection(
@@ -139,9 +144,7 @@ def create_bundle(output_root: Path, *, trace: dict[str, dict[str, np.ndarray]] 
 
 ###############################################################################
 def inspection_service(root: Path) -> TensorInspectionService:
-    return TensorInspectionService(
-        Settings(tensor_inspection_root=root)
-    )
+    return TensorInspectionService(Settings(tensor_inspection_root=root))
 
 
 ###############################################################################

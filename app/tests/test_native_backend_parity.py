@@ -24,6 +24,7 @@ from validation.profile_compatibility import resolve_implementation_compatibilit
 
 REQUIRED_NATIVE_BACKEND_ENV = "NEURO_WEAVE_REQUIRED_NATIVE_BACKEND"
 
+
 ###############################################################################
 def configured_native_backend() -> ExecutionBackend | None:
     configured = os.getenv(REQUIRED_NATIVE_BACKEND_ENV, "").strip().lower()
@@ -37,12 +38,14 @@ def configured_native_backend() -> ExecutionBackend | None:
             f"{REQUIRED_NATIVE_BACKEND_ENV} must be one of {valid_backends}; received {configured!r}"
         ) from exc
 
+
 ###############################################################################
 def native_parity_backends() -> tuple[ExecutionBackend, ...]:
     """Select the CI matrix backend or all optional runtimes for local runs."""
 
     configured = configured_native_backend()
     return (configured,) if configured is not None else tuple(ExecutionBackend)
+
 
 ###############################################################################
 def require_backend(backend: ExecutionBackend) -> None:
@@ -62,6 +65,7 @@ def require_backend(backend: ExecutionBackend) -> None:
         return
     pytest.importorskip(module_name, reason=f"{backend.value} backend is not installed")
 
+
 ###############################################################################
 def node(
     node_id: str, definition_id: str, parameters: dict[str, Any] | None = None
@@ -74,6 +78,7 @@ def node(
         parameters=parameters or {},
     )
 
+
 ###############################################################################
 def edge(edge_id: str, source: str, target: str, target_port: str = "input") -> EdgeInstance:
     return EdgeInstance(
@@ -83,6 +88,7 @@ def edge(edge_id: str, source: str, target: str, target_port: str = "input") -> 
         target_node_id=target,
         target_port_id=target_port,
     )
+
 
 ###############################################################################
 def dense_graph() -> ModelGraph:
@@ -94,6 +100,7 @@ def dense_graph() -> ModelGraph:
         ],
         edges=[edge("e1", "input", "dense"), edge("e2", "dense", "output")],
     )
+
 
 ###############################################################################
 def multi_io_graph() -> ModelGraph:
@@ -112,6 +119,7 @@ def multi_io_graph() -> ModelGraph:
             edge("e4", "join", "second"),
         ],
     )
+
 
 ###############################################################################
 def chain_graph(
@@ -132,6 +140,7 @@ def chain_graph(
         ],
     )
 
+
 ###############################################################################
 def activation_graph() -> ModelGraph:
     return chain_graph(
@@ -140,6 +149,7 @@ def activation_graph() -> ModelGraph:
         "layer.activation",
         {"activation": "relu"},
     )
+
 
 ###############################################################################
 def layer_reshape_graph() -> ModelGraph:
@@ -150,6 +160,7 @@ def layer_reshape_graph() -> ModelGraph:
         {"target_shape": [4]},
     )
 
+
 ###############################################################################
 def layer_permute_graph() -> ModelGraph:
     return chain_graph(
@@ -158,6 +169,7 @@ def layer_permute_graph() -> ModelGraph:
         "layer.permute",
         {"axes": [2, 1]},
     )
+
 
 ###############################################################################
 def layer_repeat_graph() -> ModelGraph:
@@ -168,6 +180,7 @@ def layer_repeat_graph() -> ModelGraph:
         {"repeats": 2, "axis": 1},
     )
 
+
 ###############################################################################
 def normalization_graph(definition_id: str, parameters: dict[str, Any] | None = None) -> ModelGraph:
     return chain_graph(
@@ -177,6 +190,7 @@ def normalization_graph(definition_id: str, parameters: dict[str, Any] | None = 
         parameters,
     )
 
+
 ###############################################################################
 def spatial_graph(
     definition_id: str,
@@ -184,6 +198,7 @@ def spatial_graph(
     parameters: dict[str, Any],
 ) -> ModelGraph:
     return chain_graph("input.tensor", input_shape, definition_id, parameters)
+
 
 ###############################################################################
 def cnn_graph() -> ModelGraph:
@@ -204,6 +219,7 @@ def cnn_graph() -> ModelGraph:
         },
     )
 
+
 ###############################################################################
 def recurrent_graph() -> ModelGraph:
     return chain_graph(
@@ -213,12 +229,14 @@ def recurrent_graph() -> ModelGraph:
         {"units": 3, "return_sequences": False},
     )
 
+
 ###############################################################################
 def recurrent_wrapper_graph(
     definition_id: str,
     parameters: dict[str, Any],
 ) -> ModelGraph:
     return chain_graph("input.sequence", [6, 4], definition_id, parameters)
+
 
 ###############################################################################
 def simple_rnn_state_graph() -> ModelGraph:
@@ -234,6 +252,7 @@ def simple_rnn_state_graph() -> ModelGraph:
         edges=[edge("input-operation", "input", "operation")],
     )
 
+
 ###############################################################################
 def positional_encoding_graph(mode: str = "sinusoidal") -> ModelGraph:
     return chain_graph(
@@ -243,6 +262,7 @@ def positional_encoding_graph(mode: str = "sinusoidal") -> ModelGraph:
         {"mode": mode},
     )
 
+
 ###############################################################################
 def attention_mask_graph() -> ModelGraph:
     return ModelGraph(
@@ -251,8 +271,12 @@ def attention_mask_graph() -> ModelGraph:
             node("operation", "transformer.attention_mask"),
             node("output", "output.custom"),
         ],
-        edges=[edge("input-operation", "input", "operation"), edge("operation-output", "operation", "output")],
+        edges=[
+            edge("input-operation", "input", "operation"),
+            edge("operation-output", "operation", "output"),
+        ],
     )
+
 
 ###############################################################################
 def transformer_residual_graph() -> ModelGraph:
@@ -269,6 +293,7 @@ def transformer_residual_graph() -> ModelGraph:
             edge("residual-output", "residual", "output"),
         ],
     )
+
 
 ###############################################################################
 def attention_graph(
@@ -304,6 +329,7 @@ def attention_graph(
     edges.append(edge("attention-output", "attention", "output"))
     return ModelGraph(nodes=nodes, edges=edges)
 
+
 ###############################################################################
 def feed_forward_graph(parameters: dict[str, Any] | None = None) -> ModelGraph:
     configuration: dict[str, Any] = {
@@ -320,6 +346,7 @@ def feed_forward_graph(parameters: dict[str, Any] | None = None) -> ModelGraph:
         configuration,
     )
 
+
 ###############################################################################
 def transformer_block_graph(
     definition_id: str,
@@ -328,9 +355,7 @@ def transformer_block_graph(
     configuration: dict[str, Any] = {
         "num_heads": 2,
         "key_dim": 4,
-        "layers": 2
-        if definition_id in {"transformer.encoder_block", "transformer.stack"}
-        else 1,
+        "layers": 2 if definition_id in {"transformer.encoder_block", "transformer.stack"} else 1,
         "ffn_multiplier": 2,
         "activation": "gelu",
         "dropout": 0.0,
@@ -359,6 +384,7 @@ def transformer_block_graph(
         ],
     )
 
+
 ###############################################################################
 def reshape_flatten_graph() -> ModelGraph:
     graph = chain_graph(
@@ -375,6 +401,7 @@ def reshape_flatten_graph() -> ModelGraph:
     ]
     return graph
 
+
 ###############################################################################
 def merge_add_graph() -> ModelGraph:
     return ModelGraph(
@@ -390,6 +417,7 @@ def merge_add_graph() -> ModelGraph:
             edge("add-output", "add", "output"),
         ],
     )
+
 
 ###############################################################################
 @pytest.mark.parametrize("backend", native_parity_backends())
@@ -408,6 +436,7 @@ def test_native_dense_values_are_deterministic_across_frameworks(
         values, np.full((1, 3), 1 / 3, dtype=np.float32), rtol=1e-5, atol=1e-6
     )
 
+
 ###############################################################################
 @pytest.mark.parametrize(
     ("case_name", "graph_factory", "expected_shape"),
@@ -422,9 +451,7 @@ def test_native_dense_values_are_deterministic_across_frameworks(
         ("unit_norm", lambda: normalization_graph("layer.unit_norm"), (1, 4)),
         (
             "max_pool1d",
-            lambda: spatial_graph(
-                "conv.max_pool1d", [8, 2], {"pool_size": [2], "strides": [2]}
-            ),
+            lambda: spatial_graph("conv.max_pool1d", [8, 2], {"pool_size": [2], "strides": [2]}),
             (1, 4, 2),
         ),
         (
@@ -490,16 +517,12 @@ def test_native_dense_values_are_deterministic_across_frameworks(
         ),
         (
             "padding",
-            lambda: spatial_graph(
-                "conv.padding", [4, 5, 1], {"padding": [[1, 2], [2, 1]]}
-            ),
+            lambda: spatial_graph("conv.padding", [4, 5, 1], {"padding": [[1, 2], [2, 1]]}),
             (1, 7, 8, 1),
         ),
         (
             "cropping",
-            lambda: spatial_graph(
-                "conv.cropping", [7, 8, 1], {"cropping": [[1, 2], [2, 1]]}
-            ),
+            lambda: spatial_graph("conv.cropping", [7, 8, 1], {"cropping": [[1, 2], [2, 1]]}),
             (1, 4, 5, 1),
         ),
         (
@@ -573,8 +596,8 @@ def test_native_dense_values_are_deterministic_across_frameworks(
                     "dilation_rate": [1, 1],
                     "use_bias": True,
                 },
-        ),
-        (1, 10, 10, 2),
+            ),
+            (1, 10, 10, 2),
         ),
         ("cnn", cnn_graph, (1, 4, 4, 2)),
         ("recurrent", recurrent_graph, (1, 3)),
@@ -636,8 +659,7 @@ def test_native_representative_cases(
     for graph_node in graph.nodes:
         mapping = catalog.get(graph_node.definition_id).implementations.get(backend.value)
         assert mapping is not None and mapping.supported, (
-            f"{case_name} uses unsupported native {backend.value} node "
-            f"{graph_node.definition_id}"
+            f"{case_name} uses unsupported native {backend.value} node {graph_node.definition_id}"
         )
 
     outputs = forward_native(build_native_model(graph, backend))
@@ -646,6 +668,7 @@ def test_native_representative_cases(
     value = to_numpy(outputs[0])
     assert value.shape == expected_shape
     assert value.dtype == np.float32
+
 
 ###############################################################################
 @pytest.mark.parametrize(
@@ -688,6 +711,7 @@ def test_native_bidirectional_merge_modes(
     assert len(outputs) == 1
     assert to_numpy(outputs[0]).shape == expected_shape
 
+
 ###############################################################################
 @pytest.mark.parametrize(
     ("definition_id", "cell"),
@@ -718,6 +742,7 @@ def test_native_recurrent_wrapper_cells(
     expected_width = 6 if definition_id == "recurrent.bidirectional" else 3
     assert to_numpy(outputs[0]).shape == (1, expected_width)
 
+
 ###############################################################################
 @pytest.mark.parametrize("backend", native_parity_backends())
 def test_native_simple_rnn_state_port_matches_sequence_output(
@@ -732,6 +757,7 @@ def test_native_simple_rnn_state_port_matches_sequence_output(
     assert sequence.shape == (1, 6, 3)
     assert hidden_state.shape == (1, 3)
     np.testing.assert_allclose(hidden_state, sequence[:, -1, :])
+
 
 ###############################################################################
 @pytest.mark.parametrize("mode", ["sinusoidal", "learned"])
@@ -748,6 +774,7 @@ def test_native_positional_encoding_is_finite_and_shape_stable(
     assert values.shape == (1, 6, 8)
     assert np.isfinite(values).all()
 
+
 ###############################################################################
 @pytest.mark.parametrize("backend", native_parity_backends())
 def test_native_attention_mask_preserves_boolean_tensor(
@@ -760,6 +787,7 @@ def test_native_attention_mask_preserves_boolean_tensor(
     values = to_numpy(outputs[0])
     assert values.shape == (1, 6, 6)
     assert values.dtype == np.bool_
+
 
 ###############################################################################
 @pytest.mark.parametrize(
@@ -792,6 +820,7 @@ def test_native_attention_primitives_emit_finite_port_aligned_outputs(
     assert values.dtype == np.float32
     assert np.isfinite(values).all()
 
+
 ###############################################################################
 @pytest.mark.parametrize("backend", native_parity_backends())
 def test_native_attention_parameter_count_includes_all_projections(
@@ -801,6 +830,7 @@ def test_native_attention_parameter_count_includes_all_projections(
     handle = build_native_model(attention_graph("attention.self"), backend)
 
     assert handle.parameter_count() == 288
+
 
 ###############################################################################
 @pytest.mark.parametrize("backend", native_parity_backends())
@@ -815,8 +845,11 @@ def test_native_attention_parameter_count_excludes_biases_when_disabled(
 
     assert handle.parameter_count() == 256
 
+
 ###############################################################################
-@pytest.mark.parametrize("definition_id", ["transformer.encoder_block", "transformer.decoder_block"])
+@pytest.mark.parametrize(
+    "definition_id", ["transformer.encoder_block", "transformer.decoder_block"]
+)
 @pytest.mark.parametrize("pre_norm", [True, False])
 @pytest.mark.parametrize("backend", native_parity_backends())
 def test_native_transformer_blocks_support_pre_and_post_normalization(
@@ -833,6 +866,7 @@ def test_native_transformer_blocks_support_pre_and_post_normalization(
     assert values.shape == (1, 5, 8)
     assert values.dtype == np.float32
     assert np.isfinite(values).all()
+
 
 ###############################################################################
 @pytest.mark.parametrize(
@@ -982,6 +1016,7 @@ def test_native_parameter_counts(
     )
     assert handle.parameter_count() == expected
 
+
 ###############################################################################
 @pytest.mark.parametrize("backend", native_parity_backends())
 def test_native_multi_input_multi_output_signatures_match(
@@ -997,6 +1032,7 @@ def test_native_multi_input_multi_output_signatures_match(
     assert [tuple(to_numpy(value).shape) for value in outputs] == [(1, 5), (1, 5)]
     np.testing.assert_allclose(to_numpy(outputs[0]), np.zeros((1, 5), dtype=np.float32))
     np.testing.assert_allclose(to_numpy(outputs[1]), np.zeros((1, 5), dtype=np.float32))
+
 
 ###############################################################################
 def test_native_catalog_is_capability_driven() -> None:
@@ -1021,19 +1057,23 @@ def test_native_catalog_is_capability_driven() -> None:
         manifest.id for manifest in catalog.manifests if manifest.operation is not None
     }
 
+
 ###############################################################################
 def to_numpy(value: Any) -> np.ndarray:
     detached = value.detach() if callable(getattr(value, "detach", None)) else value
     on_cpu = detached.cpu() if callable(getattr(detached, "cpu", None)) else detached
     return np.asarray(on_cpu)
 
+
 # Consolidated from test_node_execution_matrix.py
+
 
 ###############################################################################
 def _as_values(value: Any) -> list[Any]:
     if isinstance(value, (list, tuple)):
         return list(cast(list[Any] | tuple[Any, ...], value))
     return [value]
+
 
 ###############################################################################
 def _node(
@@ -1047,6 +1087,7 @@ def _node(
         position=Position(x=0, y=0),
         parameters=parameters or {},
     )
+
 
 ###############################################################################
 def _edge(
@@ -1064,6 +1105,7 @@ def _edge(
         target_port_id=target_port_id,
     )
 
+
 ###############################################################################
 def _source_graph(
     definition_id: str,
@@ -1079,6 +1121,7 @@ def _source_graph(
         edges=[_edge("source-output", "source", "output", "output", "input")],
     )
 
+
 ###############################################################################
 def _index_graph() -> ModelGraph:
     return ModelGraph(
@@ -1092,6 +1135,7 @@ def _index_graph() -> ModelGraph:
             _edge("index-output", "index", "output", "output", "input"),
         ],
     )
+
 
 ###############################################################################
 def _average_graph() -> ModelGraph:
@@ -1111,6 +1155,7 @@ def _average_graph() -> ModelGraph:
         ],
     )
 
+
 ###############################################################################
 def _split_graph() -> ModelGraph:
     return ModelGraph(
@@ -1126,6 +1171,7 @@ def _split_graph() -> ModelGraph:
             _edge("split-second", "split", "output_1", "second", "input"),
         ],
     )
+
 
 ###############################################################################
 def _detection_graph() -> ModelGraph:
@@ -1174,6 +1220,7 @@ GRAPH_FACTORIES: list[tuple[str, Callable[[], ModelGraph], list[tuple[int, ...]]
     ),
 ]
 
+
 ###############################################################################
 @pytest.mark.parametrize("backend", list(ExecutionBackend))
 @pytest.mark.parametrize("keras_enabled", [True, False])
@@ -1193,6 +1240,7 @@ def test_universal_nodes_validate_across_all_profiles(
     result = ValidationService(get_node_catalog()).validate(factory(), backend, keras_enabled)
 
     assert result.valid, result.diagnostics
+
 
 ###############################################################################
 @pytest.mark.parametrize("backend", list(ExecutionBackend))
@@ -1229,7 +1277,9 @@ def test_universal_nodes_execute_with_native_output_ports(
         assert np.isfinite(value).all(), node_family
 
 
-KERAS_RUNTIME_CASES: list[tuple[str, Callable[[], ModelGraph], dict[str, np.ndarray], list[tuple[int, ...]]]] = [
+KERAS_RUNTIME_CASES: list[
+    tuple[str, Callable[[], ModelGraph], dict[str, np.ndarray], list[tuple[int, ...]]]
+] = [
     (
         "index",
         _index_graph,
@@ -1287,7 +1337,11 @@ def test_universal_nodes_execute_through_keras_runtime_registry(
     values = _as_values(outputs)
     assert len(values) == len(expected_shapes), node_family
     for value, expected_shape in zip(values, expected_shapes, strict=True):
-        detached: Any = value.detach().cpu().numpy() if callable(getattr(value, "detach", None)) else np.asarray(value)
+        detached: Any = (
+            value.detach().cpu().numpy()
+            if callable(getattr(value, "detach", None))
+            else np.asarray(value)
+        )
         assert detached.shape == expected_shape, node_family
         assert np.isfinite(detached).all(), node_family
 
@@ -1344,6 +1398,7 @@ def test_keras_static_sources_have_no_public_inputs_and_reload(
     values = _as_values(output)
     assert values[0].shape == (2, 2), node_family
 
+
 # Consolidated from test_backend_compatibility_consolidation.py
 
 ###############################################################################
@@ -1355,6 +1410,7 @@ PROFILES = [
     (ExecutionBackend.PYTORCH, False),
     (ExecutionBackend.JAX, False),
 ]
+
 
 ###############################################################################
 def make_node(
@@ -1369,6 +1425,7 @@ def make_node(
         parameters=parameters or {},
     )
 
+
 ###############################################################################
 def _test_backend_compatibility_consolidation_chain_graph(
     definition_id: str,
@@ -1380,7 +1437,9 @@ def _test_backend_compatibility_consolidation_chain_graph(
 ) -> ModelGraph:
     return ModelGraph(
         nodes=[
-            make_node("input", input_definition, input_parameters or {"shape": [4], "dtype": "float32"}),
+            make_node(
+                "input", input_definition, input_parameters or {"shape": [4], "dtype": "float32"}
+            ),
             make_node("operation", definition_id, parameters),
             make_node("output", output_definition),
         ],
@@ -1425,6 +1484,7 @@ def test_common_dense_chain_is_valid_for_all_six_static_profiles(
         for item in result.diagnostics
     )
 
+
 ###############################################################################
 @pytest.mark.parametrize(("execution_backend", "keras_enabled"), PROFILES)
 def test_simple_rnn_is_actionable_in_every_profile(
@@ -1444,6 +1504,7 @@ def test_simple_rnn_is_actionable_in_every_profile(
     )
 
     assert result.valid, result.diagnostics
+
 
 ###############################################################################
 @pytest.mark.parametrize(("execution_backend", "keras_enabled"), PROFILES)
@@ -1465,10 +1526,10 @@ def test_dense_initializer_accepts_keras_but_rejects_non_default_native_values(
     else:
         assert not result.valid
         assert any(
-            item.code == "unsupported_parameter_value"
-            and item.parameter_id == "kernel_initializer"
+            item.code == "unsupported_parameter_value" and item.parameter_id == "kernel_initializer"
             for item in result.diagnostics
         )
+
 
 ###############################################################################
 @pytest.mark.parametrize(("execution_backend", "keras_enabled"), PROFILES)
@@ -1486,6 +1547,7 @@ def test_native_initializer_defaults_remain_valid_while_non_defaults_are_blocked
     )
 
     assert result.valid, result.diagnostics
+
 
 ###############################################################################
 @pytest.mark.parametrize(("execution_backend", "keras_enabled"), PROFILES)
@@ -1509,10 +1571,10 @@ def test_lstm_unit_forget_bias_uses_the_selected_backend_mapping(
     assert result.valid is expected_valid, result.diagnostics
     if not expected_valid:
         assert any(
-            item.code == "unsupported_parameter_option"
-            and item.parameter_id == "unit_forget_bias"
+            item.code == "unsupported_parameter_option" and item.parameter_id == "unit_forget_bias"
             for item in result.diagnostics
         )
+
 
 ###############################################################################
 def test_keras_backend_exclusion_has_a_distinct_reason_code() -> None:
@@ -1550,6 +1612,7 @@ def test_keras_backend_exclusion_has_a_distinct_reason_code() -> None:
     assert diagnostic.details["reason_code"] == "backend_excluded"
     assert "Keras" in diagnostic.message
 
+
 ###############################################################################
 @pytest.mark.parametrize(("execution_backend", "keras_enabled"), PROFILES)
 def test_synthetic_unverified_node_mapping_is_unavailable(
@@ -1584,6 +1647,7 @@ def test_synthetic_unverified_node_mapping_is_unavailable(
     assert diagnostic.code == "unverified_implementation"
     assert diagnostic.details["reason_code"] == "unverified_implementation"
 
+
 ###############################################################################
 @pytest.mark.parametrize(("execution_backend", "keras_enabled"), PROFILES)
 def test_synthetic_unverified_parameter_mapping_is_unavailable(
@@ -1611,37 +1675,48 @@ def test_synthetic_unverified_parameter_mapping_is_unavailable(
     catalog = NodeCatalog([*base_catalog.manifests, unverified_manifest])
 
     result = ValidationService(catalog).validate(
-        _test_backend_compatibility_consolidation_chain_graph("test.unverified_dense_parameter", {"units": 2}),
+        _test_backend_compatibility_consolidation_chain_graph(
+            "test.unverified_dense_parameter", {"units": 2}
+        ),
         execution_backend,
         keras_enabled,
     )
 
     assert not result.valid
     assert any(
-        item.code == "unverified_parameter_mapping"
-        and item.parameter_id == "units"
+        item.code == "unverified_parameter_mapping" and item.parameter_id == "units"
         for item in result.diagnostics
     )
+
 
 ###############################################################################
 def test_profile_resolver_distinguishes_missing_unsupported_and_unverified_mappings() -> None:
     base = get_node_catalog().get("layer.dense")
     missing = base.model_copy(deep=True, update={"implementations": {}})
-    unsupported_mapping = base.implementations["pytorch"].model_copy(
-        update={"supported": False}
-    )
+    unsupported_mapping = base.implementations["pytorch"].model_copy(update={"supported": False})
     unsupported = base.model_copy(
         deep=True,
         update={"implementations": {"pytorch": unsupported_mapping}},
     )
-    unverified_mapping = base.implementations["pytorch"].model_copy(
-        update={"status": "unverified"}
-    )
+    unverified_mapping = base.implementations["pytorch"].model_copy(update={"status": "unverified"})
     unverified = base.model_copy(
         deep=True,
         update={"implementations": {"pytorch": unverified_mapping}},
     )
 
-    assert resolve_implementation_compatibility(missing, ExecutionBackend.PYTORCH, False).reason_code == "missing_implementation"
-    assert resolve_implementation_compatibility(unsupported, ExecutionBackend.PYTORCH, False).reason_code == "unsupported_implementation"
-    assert resolve_implementation_compatibility(unverified, ExecutionBackend.PYTORCH, False).reason_code == "unverified_implementation"
+    assert (
+        resolve_implementation_compatibility(missing, ExecutionBackend.PYTORCH, False).reason_code
+        == "missing_implementation"
+    )
+    assert (
+        resolve_implementation_compatibility(
+            unsupported, ExecutionBackend.PYTORCH, False
+        ).reason_code
+        == "unsupported_implementation"
+    )
+    assert (
+        resolve_implementation_compatibility(
+            unverified, ExecutionBackend.PYTORCH, False
+        ).reason_code
+        == "unverified_implementation"
+    )

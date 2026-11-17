@@ -20,6 +20,7 @@ from services.runtime_controller import RuntimeController
 
 # Consolidated from test_execution.py
 
+
 ###############################################################################
 def smoke_graph(*, input_shape: list[Any] | None = None) -> dict[str, object]:
     shape = input_shape or [4]
@@ -73,6 +74,7 @@ def smoke_graph(*, input_shape: list[Any] | None = None) -> dict[str, object]:
         "future_training_configuration": {},
     }
 
+
 ###############################################################################
 def worker_payload(
     client: httpx2.Client,
@@ -121,6 +123,7 @@ def worker_payload(
         "precision": "float32",
     }
 
+
 ###############################################################################
 def create_project(
     client: httpx2.Client,
@@ -141,6 +144,7 @@ def create_project(
     assert response.status_code == 201, response.text
     return str(response.json()["id"])
 
+
 ###############################################################################
 def wait_for_job(client: httpx2.Client, job_id: str) -> dict[str, Any]:
     deadline = time.monotonic() + 300
@@ -150,6 +154,7 @@ def wait_for_job(client: httpx2.Client, job_id: str) -> dict[str, Any]:
             return cast(dict[str, Any], job)
         time.sleep(0.05)
     pytest.fail(f"job {job_id} did not reach a terminal state")
+
 
 ###############################################################################
 def fail_runtime_import(job_dir: Path) -> subprocess.Popen[bytes]:
@@ -165,6 +170,7 @@ def fail_runtime_import(job_dir: Path) -> subprocess.Popen[bytes]:
     finally:
         log_handle.close()
     return cast(subprocess.Popen[bytes], process)
+
 
 ###############################################################################
 def test_smoke_job_returns_tensor_metadata_without_training(
@@ -190,6 +196,7 @@ def test_smoke_job_returns_tensor_metadata_without_training(
     assert result["inputs"] == [{"node_id": "input", "shape": [1, 4], "dtype": "float32"}]
     assert result["outputs"] == [{"node_id": "output", "shape": [1, 1], "dtype": "float32"}]
     assert result["parameter_count"] == 5
+
 
 ###############################################################################
 def test_controlled_worker_import_failure_preserves_health_and_recovers(
@@ -250,6 +257,7 @@ def test_controlled_worker_import_failure_preserves_health_and_recovers(
     assert result["outputs"] == [{"node_id": "output", "shape": [1, 1], "dtype": "float32"}]
     assert client.get("/health").json() == {"status": "ok"}
 
+
 ###############################################################################
 def test_smoke_job_rejects_invalid_shape_before_worker_start(
     client: httpx2.Client,
@@ -273,6 +281,7 @@ def test_smoke_job_rejects_invalid_shape_before_worker_start(
     detail = response.json()["detail"]
     assert detail["code"] == "model_validation_failed"
     assert any(item["code"] == "invalid_shape_dimension" for item in detail["diagnostics"])
+
 
 ###############################################################################
 def test_job_submission_rejects_runtime_selection_inconsistent_with_model(
@@ -307,6 +316,7 @@ def test_job_submission_rejects_runtime_selection_inconsistent_with_model(
     )
     assert native.status_code == 422
     assert native.json()["detail"]["diagnostics"][0]["code"] == "runtime_api_mismatch"
+
 
 ###############################################################################
 def test_job_stop_is_idempotent_and_releases_device_lease(
@@ -350,7 +360,9 @@ def test_job_stop_is_idempotent_and_releases_device_lease(
     client.post(f"/api/execution/jobs/{replacement_id}/stop")
     wait_for_job(client, replacement_id)
 
+
 # Consolidated from test_metrics.py
+
 
 ###############################################################################
 def test_metric_formula_uses_only_the_bounded_expression_subset() -> None:
@@ -361,6 +373,7 @@ def test_metric_formula_uses_only_the_bounded_expression_subset() -> None:
     assert "keras.ops.square" in emit_metric_formula(node, "keras")
     with pytest.raises(MetricFormulaError):
         parse_metric_formula("__import__('os').system('whoami')")
+
 
 ###############################################################################
 def test_prediction_aggregate_metrics_use_prediction_values() -> None:
@@ -379,11 +392,14 @@ def test_prediction_aggregate_metrics_use_prediction_values() -> None:
     assert float(keras.ops.convert_to_numpy(mean.result())) == approx(2.0)
     assert float(keras.ops.convert_to_numpy(total.result())) == approx(4.0)
 
+
 ###############################################################################
 def test_custom_metric_lifecycle_and_builtin_locking(client: httpx2.Client) -> None:
     builtins = client.get("/api/metrics")
     assert builtins.status_code == 200
-    builtin = next(item for item in builtins.json()["definitions"] if item["id"] == "mean_squared_error")
+    builtin = next(
+        item for item in builtins.json()["definitions"] if item["id"] == "mean_squared_error"
+    )
     assert builtin["locked"] is True
     assert builtin["can_edit"] is False
     assert builtin["can_delete"] is False
@@ -451,6 +467,7 @@ def test_custom_metric_lifecycle_and_builtin_locking(client: httpx2.Client) -> N
     assert deleted.status_code == 204
     assert all(item["id"] != metric_id for item in client.get("/api/metrics").json()["definitions"])
 
+
 ###############################################################################
 def test_custom_metric_and_loss_persist_into_supported_compilation_catalogs(
     client: httpx2.Client,
@@ -486,7 +503,9 @@ def test_custom_metric_and_loss_persist_into_supported_compilation_catalogs(
         assert listed[metric_id]["capabilities"] == {"keras": True, "pytorch": True}
         assert listed[loss_id]["capabilities"] == {"keras": True, "pytorch": True}
 
-        capabilities = client.get("/api/metadata").json()["configuration"]["compilation_capabilities"]
+        capabilities = client.get("/api/metadata").json()["configuration"][
+            "compilation_capabilities"
+        ]
         keras_metric_ids = {item["id"] for item in capabilities["keras"]["metrics"]}
         keras_loss_ids = {item["id"] for item in capabilities["keras"]["losses"]}
         pytorch_catalog = capabilities["native"]["pytorch"]["catalog"]
@@ -505,6 +524,7 @@ def test_custom_metric_and_loss_persist_into_supported_compilation_catalogs(
         assert client.delete(f"/api/metrics/{metric_id}").status_code == 204
         assert client.delete(f"/api/metrics/{loss_id}").status_code == 204
 
+
 ###############################################################################
 def test_custom_metric_formula_validation_rejects_unsafe_input(client: httpx2.Client) -> None:
     rejected = client.post(
@@ -517,6 +537,7 @@ def test_custom_metric_formula_validation_rejects_unsafe_input(client: httpx2.Cl
         },
     )
     assert rejected.status_code == 422
+
 
 ###############################################################################
 def test_custom_metric_delete_reports_saved_model_references(client: httpx2.Client) -> None:
@@ -540,13 +561,40 @@ def test_custom_metric_delete_reports_saved_model_references(client: httpx2.Clie
         "graph": {
             "schema_version": 6,
             "nodes": [
-                {"id": "input", "definition_id": "input.tabular", "position": {"x": 0, "y": 0}, "parameters": {"shape": [4], "dtype": "float32"}},
-                {"id": "dense", "definition_id": "layer.dense", "position": {"x": 300, "y": 0}, "parameters": {"units": 1, "activation": "linear", "use_bias": True}},
-                {"id": "output", "definition_id": "output.regression", "position": {"x": 600, "y": 0}, "parameters": {}},
+                {
+                    "id": "input",
+                    "definition_id": "input.tabular",
+                    "position": {"x": 0, "y": 0},
+                    "parameters": {"shape": [4], "dtype": "float32"},
+                },
+                {
+                    "id": "dense",
+                    "definition_id": "layer.dense",
+                    "position": {"x": 300, "y": 0},
+                    "parameters": {"units": 1, "activation": "linear", "use_bias": True},
+                },
+                {
+                    "id": "output",
+                    "definition_id": "output.regression",
+                    "position": {"x": 600, "y": 0},
+                    "parameters": {},
+                },
             ],
             "edges": [
-                {"id": "e1", "source_node_id": "input", "source_port_id": "output", "target_node_id": "dense", "target_port_id": "input"},
-                {"id": "e2", "source_node_id": "dense", "source_port_id": "output", "target_node_id": "output", "target_port_id": "input"},
+                {
+                    "id": "e1",
+                    "source_node_id": "input",
+                    "source_port_id": "output",
+                    "target_node_id": "dense",
+                    "target_port_id": "input",
+                },
+                {
+                    "id": "e2",
+                    "source_node_id": "dense",
+                    "source_port_id": "output",
+                    "target_node_id": "output",
+                    "target_port_id": "input",
+                },
             ],
             "model_configuration": {
                 "keras": {
@@ -561,15 +609,17 @@ def test_custom_metric_delete_reports_saved_model_references(client: httpx2.Clie
                                 "parameters": {},
                             }
                         },
-                        "metrics": {
-                            "__default__": [{"id": metric_id, "parameters": {}}]
-                        },
+                        "metrics": {"__default__": [{"id": metric_id, "parameters": {}}]},
                     },
                     "mixed_precision": False,
                     "random_seed": 42,
                 }
             },
-            "export_settings": {"include_comments": True, "include_shape_assertions": True, "preferred_binary_format": "keras"},
+            "export_settings": {
+                "include_comments": True,
+                "include_shape_assertions": True,
+                "preferred_binary_format": "keras",
+            },
             "future_training_configuration": {},
         },
     }

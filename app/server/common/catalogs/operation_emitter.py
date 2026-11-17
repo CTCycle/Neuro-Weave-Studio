@@ -72,6 +72,7 @@ _BINARY_OPERATOR_SYMBOLS: dict[type[ast.operator], str] = {
 }
 _UNARY_OPERATOR_SYMBOLS: dict[type[ast.unaryop], str] = {ast.UAdd: "+", ast.USub: "-"}
 
+
 ###############################################################################
 def _mapping(manifest: NodeManifest, implementation_key: str) -> ImplementationMapping:
     mapping = manifest.implementations.get(implementation_key)
@@ -85,11 +86,13 @@ def _mapping(manifest: NodeManifest, implementation_key: str) -> ImplementationM
         )
     return mapping
 
+
 ###############################################################################
 def _resolved_parameters(manifest: NodeManifest, parameters: Mapping[str, Any]) -> dict[str, Any]:
     resolved = {parameter.id: parameter.default for parameter in manifest.parameters}
     resolved.update(parameters)
     return resolved
+
 
 ###############################################################################
 def _parameter_name(mapping: ImplementationMapping, parameter_id: str, backend: str) -> str:
@@ -102,6 +105,7 @@ def _parameter_name(mapping: ImplementationMapping, parameter_id: str, backend: 
         return "keepdim"
     return parameter_id
 
+
 ###############################################################################
 def _literal(value: Any) -> str:
     if isinstance(value, (str, int, float, bool)) or value is None:
@@ -110,6 +114,7 @@ def _literal(value: Any) -> str:
         items = cast(list[Any], value)
         return "[" + ", ".join(_literal(item) for item in items) + "]"
     raise OperationEmissionError("Operation parameters must be scalar or serializable lists")
+
 
 ###############################################################################
 def _symbol(mapping: ImplementationMapping, parameters: Mapping[str, Any]) -> str:
@@ -122,6 +127,7 @@ def _symbol(mapping: ImplementationMapping, parameters: Mapping[str, Any]) -> st
     if mapping.symbol is None:
         raise OperationEmissionError("Operation mapping does not expose a callable symbol")
     return mapping.symbol
+
 
 ###############################################################################
 def _keywords(
@@ -137,6 +143,7 @@ def _keywords(
         for parameter_id in manifest.operation.keywords
         if parameter_id in parameters
     ]
+
 
 ###############################################################################
 def _safe_expression_source(expression: str, source: str, backend: str) -> str:
@@ -206,6 +213,7 @@ class _SafeExpressionRenderer:
             return f"{self.render(node.value)}[{self.render_slice(node.slice)}]"
         raise OperationEmissionError(f"Expression element '{type(node).__name__}' is not allowed")
 
+
 ###############################################################################
 def _dtype_literal(value: Any, backend: str) -> str:
     dtype = str(value)
@@ -213,6 +221,7 @@ def _dtype_literal(value: Any, backend: str) -> str:
         return repr(dtype)
     prefix = {"tensorflow": "tf", "pytorch": "torch", "jax": "jnp"}[backend]
     return f"{prefix}.{dtype}"
+
 
 ###############################################################################
 def _output_dtype_source(value: str, output_dtype: str, backend: str) -> str:
@@ -226,6 +235,7 @@ def _output_dtype_source(value: str, output_dtype: str, backend: str) -> str:
         return f"{value}.to(dtype=torch.int64)"
     return f"{value}.astype(jnp.int64)"
 
+
 ###############################################################################
 def _binary_expression(symbol: str, inputs: Sequence[str]) -> str:
     if len(inputs) < 2:
@@ -234,6 +244,7 @@ def _binary_expression(symbol: str, inputs: Sequence[str]) -> str:
     for value in inputs[2:]:
         result = f"{symbol}({result}, {value})"
     return result
+
 
 ###############################################################################
 def emit_operation_source(
@@ -343,6 +354,7 @@ def emit_operation_source(
         return f"{symbol}({inputs[0]})"
     raise OperationEmissionError(f"No source emitter for operation behavior '{behavior}'")
 
+
 ###############################################################################
 def evaluate_safe_expression(
     expression: str,
@@ -429,6 +441,7 @@ class _SafeExpressionEvaluator:
             return Ellipsis
         return self.evaluate(node)
 
+
 ###############################################################################
 def evaluate_safe_index_expression(expression: str, value: Any) -> Any:
     """Apply a validated literal-only tensor index without dynamic evaluation."""
@@ -449,31 +462,32 @@ def evaluate_safe_index_expression(expression: str, value: Any) -> Any:
 
 ###############################################################################
 def _index_literal(node: ast.AST) -> object:
-        if isinstance(node, ast.Slice):
-            return slice(
-                _index_literal(node.lower) if node.lower is not None else None,
-                _index_literal(node.upper) if node.upper is not None else None,
-                _index_literal(node.step) if node.step is not None else None,
-            )
-        if isinstance(node, ast.Tuple):
-            return tuple(_index_literal(item) for item in node.elts)
-        if isinstance(node, ast.Constant) and node.value is Ellipsis:
-            return Ellipsis
-        if (
-            isinstance(node, ast.Constant)
-            and isinstance(node.value, int)
-            and not isinstance(node.value, bool)
-        ):
-            return int(node.value)
-        if (
-            isinstance(node, ast.UnaryOp)
-            and isinstance(node.op, (ast.UAdd, ast.USub))
-            and isinstance(node.operand, ast.Constant)
-            and isinstance(node.operand.value, int)
-        ):
-            value = int(node.operand.value)
-            return value if isinstance(node.op, ast.UAdd) else -value
-        raise OperationEmissionError("Index expressions may contain only integer literals and slices")
+    if isinstance(node, ast.Slice):
+        return slice(
+            _index_literal(node.lower) if node.lower is not None else None,
+            _index_literal(node.upper) if node.upper is not None else None,
+            _index_literal(node.step) if node.step is not None else None,
+        )
+    if isinstance(node, ast.Tuple):
+        return tuple(_index_literal(item) for item in node.elts)
+    if isinstance(node, ast.Constant) and node.value is Ellipsis:
+        return Ellipsis
+    if (
+        isinstance(node, ast.Constant)
+        and isinstance(node.value, int)
+        and not isinstance(node.value, bool)
+    ):
+        return int(node.value)
+    if (
+        isinstance(node, ast.UnaryOp)
+        and isinstance(node.op, (ast.UAdd, ast.USub))
+        and isinstance(node.operand, ast.Constant)
+        and isinstance(node.operand.value, int)
+    ):
+        value = int(node.operand.value)
+        return value if isinstance(node.op, ast.UAdd) else -value
+    raise OperationEmissionError("Index expressions may contain only integer literals and slices")
+
 
 ###############################################################################
 def apply_runtime_operation(
@@ -525,7 +539,9 @@ def apply_runtime_operation(
         if operation.output_dtype == "int64":
             cast_function = functions.get("keras.ops.cast")
             if cast_function is None:
-                raise OperationEmissionError("Keras operation runtime does not expose keras.ops.cast")
+                raise OperationEmissionError(
+                    "Keras operation runtime does not expose keras.ops.cast"
+                )
             return cast_function(result, "int64")
         return result
     behavior = operation.shape_behavior

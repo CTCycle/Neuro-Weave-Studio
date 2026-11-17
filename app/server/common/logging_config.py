@@ -50,7 +50,9 @@ def configure_logging(level: str, log_file: Path | None = None) -> None:
             if configured is not None and configured != marker:
                 root.removeHandler(handler)
                 handler.close()
-        if any(getattr(handler, "_neuro_weave_log_file", None) == marker for handler in root.handlers):
+        if any(
+            getattr(handler, "_neuro_weave_log_file", None) == marker for handler in root.handlers
+        ):
             for handler in root.handlers:
                 if getattr(handler, "_neuro_weave_log_file", None) == marker:
                     handler.setLevel(numeric_level)

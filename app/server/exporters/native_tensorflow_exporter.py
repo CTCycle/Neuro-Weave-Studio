@@ -96,7 +96,9 @@ class NativeTensorFlowSourceExporter(SourceExporter):
 
     # -------------------------------------------------------------------------
     @staticmethod
-    def _spatial_pairs(parameters: dict[str, Any], key: str, dimensions: int) -> tuple[tuple[int, int], ...]:
+    def _spatial_pairs(
+        parameters: dict[str, Any], key: str, dimensions: int
+    ) -> tuple[tuple[int, int], ...]:
         value = parameters.get(key)
         if not isinstance(value, list) or len(cast(list[Any], value)) != dimensions:
             raise ValueError(f"TensorFlow {key} expects {dimensions} pairs")
@@ -105,7 +107,10 @@ class NativeTensorFlowSourceExporter(SourceExporter):
             if (
                 not isinstance(item, list)
                 or len(cast(list[Any], item)) != 2
-                or any(not isinstance(entry, int) or isinstance(entry, bool) or entry < 0 for entry in cast(list[Any], item))
+                or any(
+                    not isinstance(entry, int) or isinstance(entry, bool) or entry < 0
+                    for entry in cast(list[Any], item)
+                )
             ):
                 raise ValueError(f"TensorFlow {key} expects non-negative pairs")
             pair = cast(list[Any], item)
@@ -424,9 +429,9 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                     return False
                 if "not_in" in expected and actual in expected["not_in"]:
                     return False
-            elif (
-                isinstance(expected, list) and actual not in expected
-            ) or (not isinstance(expected, (dict, list)) and actual != expected):
+            elif (isinstance(expected, list) and actual not in expected) or (
+                not isinstance(expected, (dict, list)) and actual != expected
+            ):
                 return False
         return True
 
@@ -766,28 +771,41 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                 )
             elif definition == "layer.prelu":
                 if source_spec is None:
-                    raise ValueError(f"TensorFlow PReLU node {node.id} requires a known input shape")
+                    raise ValueError(
+                        f"TensorFlow PReLU node {node.id} requires a known input shape"
+                    )
                 alpha_shape = list(source_spec.shape[1:])
                 if not all(isinstance(value, int) for value in alpha_shape):
-                    raise ValueError(f"TensorFlow PReLU node {node.id} requires known input dimensions")
+                    raise ValueError(
+                        f"TensorFlow PReLU node {node.id} requires known input dimensions"
+                    )
                 shared_axes = params.get("shared_axes")
                 if shared_axes is not None:
                     if not isinstance(shared_axes, list):
                         raise ValueError("TensorFlow PReLU shared_axes must be a list or null")
                     for shared_axis in cast(list[Any], shared_axes):
-                        if not isinstance(shared_axis, int) or not 1 <= shared_axis < source_spec.rank:
-                            raise ValueError("TensorFlow PReLU shared_axes must contain non-batch axes")
+                        if (
+                            not isinstance(shared_axis, int)
+                            or not 1 <= shared_axis < source_spec.rank
+                        ):
+                            raise ValueError(
+                                "TensorFlow PReLU shared_axes must contain non-batch axes"
+                            )
                         alpha_shape[shared_axis - 1] = 1
                 lines.append(
                     f"        self.{name}_alpha = tf.Variable(_initialize({alpha_shape!r}, {params.get('alpha_initializer', 'zeros')!r}, 'float32'), name={name + '_alpha'!r})"
                 )
             elif definition == "layer.rms_norm":
                 if source_spec is None:
-                    raise ValueError(f"TensorFlow RMSNormalization node {node.id} requires a known input shape")
+                    raise ValueError(
+                        f"TensorFlow RMSNormalization node {node.id} requires a known input shape"
+                    )
                 axis = self._axis(params.get("axis", -1), source_spec.rank)
                 dimension = self._static_dimension(source_spec, axis)
                 if dimension is None:
-                    raise ValueError(f"TensorFlow RMSNormalization node {node.id} requires a known normalized dimension")
+                    raise ValueError(
+                        f"TensorFlow RMSNormalization node {node.id} requires a known normalized dimension"
+                    )
                 broadcast = [1] * source_spec.rank
                 broadcast[axis] = dimension
                 lines.append(f"        self.{name}_axis = {axis}")
@@ -800,19 +818,29 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                 )
             elif definition == "layer.unit_norm":
                 if source_spec is None:
-                    raise ValueError(f"TensorFlow UnitNormalization node {node.id} requires a known input rank")
-                lines.append(f"        self.{name}_axis = {self._axis(params.get('axis', -1), source_spec.rank)}")
+                    raise ValueError(
+                        f"TensorFlow UnitNormalization node {node.id} requires a known input rank"
+                    )
+                lines.append(
+                    f"        self.{name}_axis = {self._axis(params.get('axis', -1), source_spec.rank)}"
+                )
             elif definition == "layer.group_norm":
                 if source_spec is None:
-                    raise ValueError(f"TensorFlow GroupNormalization node {node.id} requires a known input shape")
+                    raise ValueError(
+                        f"TensorFlow GroupNormalization node {node.id} requires a known input shape"
+                    )
                 rank = source_spec.rank
                 axis = self._axis(params.get("axis", -1), rank)
                 channels = self._static_dimension(source_spec, axis)
                 groups = int(params.get("groups", 32))
                 if channels is None:
-                    raise ValueError(f"TensorFlow GroupNormalization node {node.id} requires a known channel dimension")
+                    raise ValueError(
+                        f"TensorFlow GroupNormalization node {node.id} requires a known channel dimension"
+                    )
                 if channels % groups != 0:
-                    raise ValueError("TensorFlow GroupNormalization channels must be divisible by groups")
+                    raise ValueError(
+                        "TensorFlow GroupNormalization channels must be divisible by groups"
+                    )
                 permutation = [index for index in range(rank) if index != axis] + [axis]
                 inverse = [permutation.index(index) for index in range(rank)]
                 reduction_axes = [index for index in range(1, rank + 1) if index != rank - 1]
@@ -922,12 +950,16 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                 channel_index = 4 if data_format == "channels_last" else 1
                 input_channels = self._static_dimension(source_spec, channel_index)
                 if input_channels is None:
-                    raise ValueError(f"TensorFlow Conv3D node {node.id} requires known input channels")
+                    raise ValueError(
+                        f"TensorFlow Conv3D node {node.id} requires known input channels"
+                    )
                 kernel_size = self._spatial_values(params, "kernel_size", 3, [3, 3, 3])
                 filters = int(params.get("filters", 32))
                 groups = int(params.get("groups", 1))
                 if input_channels % groups != 0 or filters % groups != 0:
-                    raise ValueError("TensorFlow Conv3D channels and filters must be divisible by groups")
+                    raise ValueError(
+                        "TensorFlow Conv3D channels and filters must be divisible by groups"
+                    )
                 lines.append(
                     f"        self.{name}_kernel = tf.Variable(tf.zeros([{kernel_size[0]}, {kernel_size[1]}, {kernel_size[2]}, {input_channels // groups}, {filters}], tf.float32), name={name + '_kernel'!r})"
                 )
@@ -938,16 +970,24 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                 )
             elif definition == "conv.depthwise":
                 if source_spec is None:
-                    raise ValueError(f"TensorFlow depthwise node {node.id} requires a known input shape")
+                    raise ValueError(
+                        f"TensorFlow depthwise node {node.id} requires a known input shape"
+                    )
                 dimensions = int(params.get("dimensions", 2))
                 if dimensions not in {1, 2} or source_spec.rank != dimensions + 2:
-                    raise ValueError(f"TensorFlow depthwise node {node.id} expects a rank {dimensions + 2} input")
+                    raise ValueError(
+                        f"TensorFlow depthwise node {node.id} expects a rank {dimensions + 2} input"
+                    )
                 data_format = str(params.get("data_format", "channels_last"))
                 channel_index = dimensions + 1 if data_format == "channels_last" else 1
                 input_channels = self._static_dimension(source_spec, channel_index)
                 if input_channels is None:
-                    raise ValueError(f"TensorFlow depthwise node {node.id} requires known input channels")
-                kernel_size = self._spatial_values(params, "kernel_size", dimensions, [3] * dimensions)
+                    raise ValueError(
+                        f"TensorFlow depthwise node {node.id} requires known input channels"
+                    )
+                kernel_size = self._spatial_values(
+                    params, "kernel_size", dimensions, [3] * dimensions
+                )
                 depth_multiplier = int(params.get("depth_multiplier", 1))
                 kernel_shape = (*kernel_size, input_channels, depth_multiplier)
                 lines.append(
@@ -961,16 +1001,24 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                 )
             elif definition == "conv.separable":
                 if source_spec is None:
-                    raise ValueError(f"TensorFlow separable node {node.id} requires a known input shape")
+                    raise ValueError(
+                        f"TensorFlow separable node {node.id} requires a known input shape"
+                    )
                 dimensions = int(params.get("dimensions", 2))
                 if dimensions not in {1, 2} or source_spec.rank != dimensions + 2:
-                    raise ValueError(f"TensorFlow separable node {node.id} expects a rank {dimensions + 2} input")
+                    raise ValueError(
+                        f"TensorFlow separable node {node.id} expects a rank {dimensions + 2} input"
+                    )
                 data_format = str(params.get("data_format", "channels_last"))
                 channel_index = dimensions + 1 if data_format == "channels_last" else 1
                 input_channels = self._static_dimension(source_spec, channel_index)
                 if input_channels is None:
-                    raise ValueError(f"TensorFlow separable node {node.id} requires known input channels")
-                kernel_size = self._spatial_values(params, "kernel_size", dimensions, [3] * dimensions)
+                    raise ValueError(
+                        f"TensorFlow separable node {node.id} requires known input channels"
+                    )
+                kernel_size = self._spatial_values(
+                    params, "kernel_size", dimensions, [3] * dimensions
+                )
                 depth_multiplier = int(params.get("depth_multiplier", 1))
                 filters = int(params.get("filters", 32))
                 depth_channels = input_channels * depth_multiplier
@@ -989,16 +1037,24 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                 )
             elif definition == "conv.transposed":
                 if source_spec is None:
-                    raise ValueError(f"TensorFlow transposed convolution node {node.id} requires a known input shape")
+                    raise ValueError(
+                        f"TensorFlow transposed convolution node {node.id} requires a known input shape"
+                    )
                 dimensions = int(params.get("dimensions", 2))
                 if dimensions not in {1, 2, 3} or source_spec.rank != dimensions + 2:
-                    raise ValueError(f"TensorFlow transposed convolution node {node.id} expects a rank {dimensions + 2} input")
+                    raise ValueError(
+                        f"TensorFlow transposed convolution node {node.id} expects a rank {dimensions + 2} input"
+                    )
                 data_format = str(params.get("data_format", "channels_last"))
                 channel_index = dimensions + 1 if data_format == "channels_last" else 1
                 input_channels = self._static_dimension(source_spec, channel_index)
                 if input_channels is None:
-                    raise ValueError(f"TensorFlow transposed convolution node {node.id} requires known input channels")
-                kernel_size = self._spatial_values(params, "kernel_size", dimensions, [3] * dimensions)
+                    raise ValueError(
+                        f"TensorFlow transposed convolution node {node.id} requires known input channels"
+                    )
+                kernel_size = self._spatial_values(
+                    params, "kernel_size", dimensions, [3] * dimensions
+                )
                 filters = int(params.get("filters", 32))
                 lines.append(
                     f"        self.{name}_kernel = tf.Variable(tf.zeros({(*kernel_size, filters, input_channels)!r}, tf.float32), name={name + '_kernel'!r})"
@@ -1068,9 +1124,7 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                     raise ValueError(f"TensorFlow recurrent node {node.id} requires a rank-3 input")
                 input_size = self._static_dimension(source_spec, -1)
                 if input_size is None:
-                    raise ValueError(
-                        f"Recurrent node {node.id} requires a known feature dimension"
-                    )
+                    raise ValueError(f"Recurrent node {node.id} requires a known feature dimension")
                 if (
                     params.get("activation", "tanh") != "tanh"
                     or params.get("recurrent_activation", "sigmoid") != "sigmoid"
@@ -1082,7 +1136,9 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                     float(params.get("dropout", 0.0)) != 0.0
                     or float(params.get("recurrent_dropout", 0.0)) != 0.0
                 ):
-                    raise ValueError("TensorFlow recurrent export does not support recurrent dropout")
+                    raise ValueError(
+                        "TensorFlow recurrent export does not support recurrent dropout"
+                    )
                 if (
                     params.get("go_backwards", False)
                     or params.get("stateful", False)
@@ -1104,12 +1160,16 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                     if merge_mode not in {"sum", "mul", "concat", "ave"}:
                         raise ValueError(f"Unsupported bidirectional merge mode: {merge_mode}")
                     if params.get("return_state", False):
-                        raise ValueError("TensorFlow bidirectional export does not expose recurrent state ports")
+                        raise ValueError(
+                            "TensorFlow bidirectional export does not expose recurrent state ports"
+                        )
                 if definition == "recurrent.stack":
                     if str(params.get("merge_mode", "concat")) != "concat":
                         raise ValueError("Recurrent stack merge_mode must remain concat")
                     if params.get("return_state", False):
-                        raise ValueError("TensorFlow recurrent stack does not expose recurrent state ports")
+                        raise ValueError(
+                            "TensorFlow recurrent stack does not expose recurrent state ports"
+                        )
                 gate_count = {"simple_rnn": 1, "lstm": 4, "gru": 3}[cell]
                 bias = bool(params.get("use_bias", True))
                 if definition == "recurrent.simple_rnn":
@@ -1148,7 +1208,9 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                         layer_input_size = units
             elif definition == "transformer.positional_encoding":
                 if source_spec is None or source_spec.rank != 3:
-                    raise ValueError(f"TensorFlow positional encoding node {node.id} requires a rank-3 input")
+                    raise ValueError(
+                        f"TensorFlow positional encoding node {node.id} requires a rank-3 input"
+                    )
                 if str(params.get("mode", "sinusoidal")) == "learned":
                     sequence_length = self._static_dimension(source_spec, 1)
                     feature_dimension = self._static_dimension(source_spec, 2)
@@ -1159,9 +1221,15 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                     lines.append(
                         f"        self.{name}_embedding = tf.Variable(tf.zeros([{sequence_length}, {feature_dimension}], tf.float32), trainable={bool(params.get('trainable', True))!r}, name={name + '_embedding'!r})"
                     )
-            elif definition in {"transformer.encoder_block", "transformer.decoder_block", "transformer.stack"}:
+            elif definition in {
+                "transformer.encoder_block",
+                "transformer.decoder_block",
+                "transformer.stack",
+            }:
                 if source_spec is None or source_spec.rank != 3:
-                    raise ValueError(f"TensorFlow {definition} node {node.id} requires a rank-3 query input")
+                    raise ValueError(
+                        f"TensorFlow {definition} node {node.id} requires a rank-3 query input"
+                    )
                 if float(params.get("dropout", 0.0)) != 0.0:
                     raise ValueError("Native TensorFlow transformer blocks support dropout=0 only")
                 query_dimension = self._static_dimension(source_spec, -1)
@@ -1173,10 +1241,14 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                     definition == "transformer.decoder_block"
                     and (context_spec is None or context_spec.rank != 3)
                 ):
-                    raise ValueError(f"TensorFlow {definition} node {node.id} requires known rank-3 dimensions")
+                    raise ValueError(
+                        f"TensorFlow {definition} node {node.id} requires known rank-3 dimensions"
+                    )
                 context_dimension = self._static_dimension(context_spec, -1)
                 if context_dimension is None:
-                    raise ValueError(f"TensorFlow {definition} node {node.id} requires a known context dimension")
+                    raise ValueError(
+                        f"TensorFlow {definition} node {node.id} requires a known context dimension"
+                    )
                 layer_count = int(params.get("layers", 1))
                 if layer_count < 1:
                     raise ValueError("Transformer block layers must be positive")
@@ -1196,7 +1268,10 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                             "value": (attention_context_dimension, heads * key_dimension),
                             "output": (heads * key_dimension, query_dimension),
                         }
-                        for projection, (input_dimension, output_width) in projection_shapes.items():
+                        for projection, (
+                            input_dimension,
+                            output_width,
+                        ) in projection_shapes.items():
                             lines.append(
                                 f"        self.{prefix}_{attention_kind}_{projection}_kernel = tf.Variable(tf.zeros([{input_dimension}, {output_width}], tf.float32), name={prefix + '_' + attention_kind + '_' + projection + '_kernel'!r})"
                             )
@@ -1229,12 +1304,18 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                         )
             elif definition == "transformer.feed_forward":
                 if source_spec is None or source_spec.rank != 3:
-                    raise ValueError(f"TensorFlow feed-forward node {node.id} requires a rank-3 input")
+                    raise ValueError(
+                        f"TensorFlow feed-forward node {node.id} requires a rank-3 input"
+                    )
                 if float(params.get("dropout", 0.0)) != 0.0:
-                    raise ValueError("Native TensorFlow feed-forward export supports dropout=0 only")
+                    raise ValueError(
+                        "Native TensorFlow feed-forward export supports dropout=0 only"
+                    )
                 input_dimension = self._static_dimension(source_spec, -1)
                 if input_dimension is None:
-                    raise ValueError(f"TensorFlow feed-forward node {node.id} requires a known embedding dimension")
+                    raise ValueError(
+                        f"TensorFlow feed-forward node {node.id} requires a known embedding dimension"
+                    )
                 hidden_dimension = input_dimension * int(params.get("ffn_multiplier", 4))
                 lines.extend(
                     [
@@ -1255,12 +1336,21 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                         query_spec = binding_spec
                     elif binding.target_port_id == "context":
                         context_spec = binding_spec
-                if query_spec is None or context_spec is None or query_spec.rank != 3 or context_spec.rank != 3:
-                    raise ValueError(f"TensorFlow attention node {node.id} requires rank-3 query and context inputs")
+                if (
+                    query_spec is None
+                    or context_spec is None
+                    or query_spec.rank != 3
+                    or context_spec.rank != 3
+                ):
+                    raise ValueError(
+                        f"TensorFlow attention node {node.id} requires rank-3 query and context inputs"
+                    )
                 query_dimension = self._static_dimension(query_spec, -1)
                 context_dimension = self._static_dimension(context_spec, -1)
                 if query_dimension is None or context_dimension is None:
-                    raise ValueError(f"TensorFlow attention node {node.id} requires known embedding dimensions")
+                    raise ValueError(
+                        f"TensorFlow attention node {node.id} requires known embedding dimensions"
+                    )
                 heads = int(params.get("num_heads", 8))
                 key_dimension = int(params.get("key_dim", 64))
                 value_dimension = int(params.get("value_dim", key_dimension) or key_dimension)
@@ -1277,7 +1367,9 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                     for value in output_shape:
                         output_dimension *= value
                 else:
-                    raise ValueError(f"TensorFlow attention node {node.id} has an invalid output_shape")
+                    raise ValueError(
+                        f"TensorFlow attention node {node.id} has an invalid output_shape"
+                    )
                 projection_shapes = {
                     "query": (query_dimension, heads * key_dimension),
                     "key": (context_dimension, heads * key_dimension),
@@ -1352,10 +1444,7 @@ class NativeTensorFlowSourceExporter(SourceExporter):
             }
             manifest = catalog.get(definition, node.definition_version)
             mapping = manifest.implementations.get("tensorflow")
-            if (
-                mapping is not None
-                and emitter_registry.has_authoritative(mapping.adapter)
-            ):
+            if mapping is not None and emitter_registry.has_authoritative(mapping.adapter):
                 output_ports = [
                     port
                     for port in materialized_outputs(manifest, params)
@@ -1408,7 +1497,9 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                 expression = self._index_expression(params.get("expression", ":"))
                 lines.append(f"        {name} = {expression.replace('x', source, 1)}")
             elif definition == "merge.average":
-                lines.append(f"        {name} = tf.add_n([{', '.join(source_vars)}]) / {len(source_vars)!r}")
+                lines.append(
+                    f"        {name} = tf.add_n([{', '.join(source_vars)}]) / {len(source_vars)!r}"
+                )
             elif definition == "merge.split":
                 lines.append(
                     f"        {name} = tf.split({source}, num_or_size_splits={int(params.get('sections', 2))!r}, axis={int(params.get('axis', -1))!r})"
@@ -1432,13 +1523,21 @@ class NativeTensorFlowSourceExporter(SourceExporter):
             elif definition == "layer.flatten":
                 lines.append(f"        {name} = tf.reshape({source}, [tf.shape({source})[0], -1])")
             elif definition == "layer.prelu":
-                alpha_shape = [1, *[int(value) for value in cast(list[Any], summaries[item.input_node_ids[0]].shape[1:])]]
+                alpha_shape = [
+                    1,
+                    *[
+                        int(value)
+                        for value in cast(list[Any], summaries[item.input_node_ids[0]].shape[1:])
+                    ],
+                ]
                 shared_axes = params.get("shared_axes")
                 if isinstance(shared_axes, list):
                     for shared_axis in cast(list[Any], shared_axes):
                         alpha_shape[int(shared_axis)] = 1
                 alpha = f"tf.reshape(self.{name}_alpha, {alpha_shape!r})"
-                lines.append(f"        {name} = tf.where({source} >= 0, {source}, {source} * {alpha})")
+                lines.append(
+                    f"        {name} = tf.where({source} >= 0, {source}, {source} * {alpha})"
+                )
             elif definition == "layer.rms_norm":
                 lines.append(
                     f"        {name} = {source} / tf.sqrt(tf.reduce_mean(tf.square({source}), axis=self.{name}_axis, keepdims=True) + self.{name}_epsilon)"
@@ -1447,9 +1546,13 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                     f"        {name} = {name} * tf.reshape(self.{name}_scale, self.{name}_broadcast)"
                 )
             elif definition == "layer.unit_norm":
-                lines.append(f"        {name} = tf.math.l2_normalize({source}, axis=self.{name}_axis)")
+                lines.append(
+                    f"        {name} = tf.math.l2_normalize({source}, axis=self.{name}_axis)"
+                )
             elif definition == "layer.group_norm":
-                lines.append(f"        {name}_current = tf.transpose({source}, self.{name}_permutation)")
+                lines.append(
+                    f"        {name}_current = tf.transpose({source}, self.{name}_permutation)"
+                )
                 lines.append(
                     f"        {name}_grouped = tf.reshape({name}_current, tf.concat([tf.shape({name}_current)[:-1], [self.{name}_groups, tf.shape({name}_current)[-1] // self.{name}_groups]], axis=0))"
                 )
@@ -1552,7 +1655,9 @@ class NativeTensorFlowSourceExporter(SourceExporter):
             elif definition == "conv.depthwise":
                 dimensions = int(params.get("dimensions", 2))
                 strides = self._spatial_values(params, "strides", dimensions, [1] * dimensions)
-                dilation = self._spatial_values(params, "dilation_rate", dimensions, [1] * dimensions)
+                dilation = self._spatial_values(
+                    params, "dilation_rate", dimensions, [1] * dimensions
+                )
                 padding = str(params.get("padding", "same"))
                 data_format = str(params.get("data_format", "channels_last"))
                 lines.append(
@@ -1564,7 +1669,9 @@ class NativeTensorFlowSourceExporter(SourceExporter):
             elif definition == "conv.separable":
                 dimensions = int(params.get("dimensions", 2))
                 strides = self._spatial_values(params, "strides", dimensions, [1] * dimensions)
-                dilation = self._spatial_values(params, "dilation_rate", dimensions, [1] * dimensions)
+                dilation = self._spatial_values(
+                    params, "dilation_rate", dimensions, [1] * dimensions
+                )
                 padding = str(params.get("padding", "same"))
                 data_format = str(params.get("data_format", "channels_last"))
                 lines.append(
@@ -1576,14 +1683,18 @@ class NativeTensorFlowSourceExporter(SourceExporter):
             elif definition == "conv.transposed":
                 dimensions = int(params.get("dimensions", 2))
                 strides = self._spatial_values(params, "strides", dimensions, [1] * dimensions)
-                dilation = self._spatial_values(params, "dilation_rate", dimensions, [1] * dimensions)
+                dilation = self._spatial_values(
+                    params, "dilation_rate", dimensions, [1] * dimensions
+                )
                 padding = str(params.get("padding", "valid"))
                 data_format = str(params.get("data_format", "channels_last"))
                 output_padding_value = params.get("output_padding")
                 output_padding = (
                     None
                     if output_padding_value is None
-                    else self._spatial_nonnegative(params, "output_padding", dimensions, [0] * dimensions)
+                    else self._spatial_nonnegative(
+                        params, "output_padding", dimensions, [0] * dimensions
+                    )
                 )
                 filters = int(params.get("filters", 32))
                 lines.append(
@@ -1661,9 +1772,7 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                     lines.append(
                         f"        {sequence_name} = _simple_rnn({source}, self.{name}_kernel, self.{name}_bias, {int(params.get('units', 64))}, True)"
                     )
-                    lines.append(
-                        f"        {name} = ({sequence_name}, {sequence_name}[:, -1, :])"
-                    )
+                    lines.append(f"        {name} = ({sequence_name}, {sequence_name}[:, -1, :])")
                 else:
                     lines.append(
                         f"        {name} = _simple_rnn({source}, self.{name}_kernel, self.{name}_bias, {int(params.get('units', 64))}, {return_sequences!r})"
@@ -1688,7 +1797,11 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                     )
                     current = layer_name
                 lines.append(f"        {name} = {current}")
-            elif definition in {"transformer.encoder_block", "transformer.decoder_block", "transformer.stack"}:
+            elif definition in {
+                "transformer.encoder_block",
+                "transformer.decoder_block",
+                "transformer.stack",
+            }:
                 query = source_by_port.get("query", source)
                 context = source_by_port.get("context", query)
                 current = query
@@ -1752,7 +1865,9 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                             f"        {cross_attention} = _multi_head_attention({cross_input}, {context}, self.{prefix}_cross_query_kernel, self.{prefix}_cross_query_bias, self.{prefix}_cross_key_kernel, self.{prefix}_cross_key_bias, self.{prefix}_cross_value_kernel, self.{prefix}_cross_value_bias, self.{prefix}_cross_output_kernel, self.{prefix}_cross_output_bias, {heads}, {key_dimension}, {key_dimension}, None)"
                         )
                         cross_residual = f"{prefix}_cross_residual"
-                        lines.append(f"        {cross_residual} = {current_self} + {cross_attention}")
+                        lines.append(
+                            f"        {cross_residual} = {current_self} + {cross_attention}"
+                        )
                         current_cross = f"{prefix}_current_cross"
                         if pre_norm:
                             lines.append(f"        {current_cross} = {cross_residual}")
@@ -1794,12 +1909,13 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                 elif isinstance(raw_output_shape, list) and raw_output_shape:
                     output_shape = tuple(int(value) for value in cast(list[Any], raw_output_shape))
                 else:
-                    raise ValueError(f"TensorFlow attention node {node.id} has an invalid output_shape")
+                    raise ValueError(
+                        f"TensorFlow attention node {node.id} has an invalid output_shape"
+                    )
                 query = source_by_port.get("query", source)
                 context = source_by_port.get("context", query)
                 value_dimension = int(
-                    params.get("value_dim", params.get("key_dim", 64))
-                    or params.get("key_dim", 64)
+                    params.get("value_dim", params.get("key_dim", 64)) or params.get("key_dim", 64)
                 )
                 lines.append(
                     f"        {name} = _multi_head_attention({query}, {context}, self.{name}_query_kernel, self.{name}_query_bias, self.{name}_key_kernel, self.{name}_key_bias, self.{name}_value_kernel, self.{name}_value_bias, self.{name}_output_kernel, self.{name}_output_bias, {int(params.get('num_heads', 8))}, {int(params.get('key_dim', 64))}, {value_dimension}, {output_shape!r})"
@@ -1810,7 +1926,7 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                 lines.append(f"        {name} = tf.add_n([{', '.join(source_vars)}])")
             elif definition == "transformer.positional_encoding":
                 if str(params.get("mode", "sinusoidal")) == "learned":
-                    lines.append(f"        {name} = {source} + self.{name}_embedding[None, :, :]" )
+                    lines.append(f"        {name} = {source} + self.{name}_embedding[None, :, :]")
                 else:
                     lines.append(f"        {name} = _sinusoidal_encoding({source})")
             elif definition == "transformer.feed_forward":
@@ -1852,7 +1968,9 @@ class NativeTensorFlowSourceExporter(SourceExporter):
             else:
                 port_variables[(item.node_id, output_ports[0].id)] = name
                 variables[item.node_id] = name
-        outputs = [port_variables[(binding.node_id, binding.port_id)] for binding in ir.output_bindings]
+        outputs = [
+            port_variables[(binding.node_id, binding.port_id)] for binding in ir.output_bindings
+        ]
         result = outputs[0] if len(outputs) == 1 else "(" + ", ".join(outputs) + ")"
         trace_entries: list[str] = []
         for trace_item in ir.ordered_nodes:
@@ -1868,9 +1986,7 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                 )
                 if (trace_item.node_id, port.id) in port_variables
             )
-            trace_entries.append(
-                f"{trace_item.node_id!r}: {{'outputs': {{{trace_ports}}}}}"
-            )
+            trace_entries.append(f"{trace_item.node_id!r}: {{'outputs': {{{trace_ports}}}}}")
         trace = "{" + ", ".join(trace_entries) + "}"
         lines.append(f"        if return_intermediates: return {result}, {trace}")
         lines.append(f"        return {result}")
@@ -1879,14 +1995,22 @@ class NativeTensorFlowSourceExporter(SourceExporter):
         native = graph.model_configuration.native.tensorflow
         optimizer_value = native.compilation.optimizer
         optimizer_option = next(
-            (option for option in compilation_catalog.optimizers if option.id == optimizer_value.id),
+            (
+                option
+                for option in compilation_catalog.optimizers
+                if option.id == optimizer_value.id
+            ),
             None,
         )
         if optimizer_option is None:
-            raise ValueError(f"No TensorFlow optimizer catalog option registered for {optimizer_value.id}")
+            raise ValueError(
+                f"No TensorFlow optimizer catalog option registered for {optimizer_value.id}"
+            )
         optimizer_implementation = optimizer_option.implementations.get("tensorflow")
         if optimizer_implementation is None or not optimizer_implementation.supported:
-            raise ValueError(f"No TensorFlow optimizer implementation registered for {optimizer_value.id}")
+            raise ValueError(
+                f"No TensorFlow optimizer implementation registered for {optimizer_value.id}"
+            )
         accepted_parameters = {parameter.id for parameter in optimizer_option.parameters}
         optimizer_parameters = {
             key: value

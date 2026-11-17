@@ -17,9 +17,11 @@ from domain.runtime import RuntimeApiStatus, RuntimeDevice, RuntimeDiscoveryStat
 class HealthResponse(BaseModel):
     status: str
 
+
 ###############################################################################
 class MetadataConfiguration(BaseModel):
     compilation_capabilities: CompilationCapabilities
+
 
 ###############################################################################
 class MetadataResponse(BaseModel):
@@ -29,6 +31,7 @@ class MetadataResponse(BaseModel):
     runtime_apis: list[RuntimeApiStatus] = Field(default_factory=lambda: list[RuntimeApiStatus]())
     execution_backends: list[ExecutionBackendStatus]
     configuration: MetadataConfiguration
+
 
 ###############################################################################
 class ExecutionBackendStatus(BaseModel):

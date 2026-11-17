@@ -15,6 +15,7 @@ from domain.runtime import RuntimeApi, WorkerConfiguration
 StorageMode = Literal["full", "sampled", "summary_only"]
 DataMode = Literal["exact", "sampled", "downsampled"]
 
+
 ###############################################################################
 class TensorStatistics(BaseModel):
     mode: DataMode
@@ -28,11 +29,13 @@ class TensorStatistics(BaseModel):
     nan_count: int = Field(default=0, ge=0)
     infinite_count: int = Field(default=0, ge=0)
 
+
 ###############################################################################
 class TensorHistogram(BaseModel):
     mode: DataMode
     bins: list[float] = Field(default_factory=lambda: list[float]())
     counts: list[int] = Field(default_factory=lambda: list[int]())
+
 
 ###############################################################################
 class TensorDescriptor(BaseModel):
@@ -50,6 +53,7 @@ class TensorDescriptor(BaseModel):
     statistics: TensorStatistics | None = None
     histogram: TensorHistogram | None = None
 
+
 ###############################################################################
 class TensorInspectionNode(BaseModel):
     node_id: str
@@ -63,6 +67,7 @@ class TensorInspectionNode(BaseModel):
     unavailable_reason: str | None = None
     inputs: list[TensorDescriptor] = Field(default_factory=lambda: list[TensorDescriptor]())
     outputs: list[TensorDescriptor] = Field(default_factory=lambda: list[TensorDescriptor]())
+
 
 ###############################################################################
 class TensorInspectionSession(BaseModel):
@@ -80,6 +85,7 @@ class TensorInspectionSession(BaseModel):
     expires_at: datetime
     nodes: list[TensorInspectionNode]
 
+
 ###############################################################################
 class TensorInspectionViewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -89,6 +95,7 @@ class TensorInspectionViewRequest(BaseModel):
     display_axes: list[int] = Field(default_factory=lambda: list[int](), max_length=2)
     offset: int = Field(default=0, ge=0)
     limit: int = Field(default=256, ge=1, le=4096)
+
 
 ###############################################################################
 class TensorInspectionViewResponse(BaseModel):

@@ -15,7 +15,10 @@ from .contracts import (
 ###############################################################################
 def _simple(context: NodeEmitterContext) -> EmissionResult:
     source = next(iter(context.input_expressions_by_target_port.values()), "")
-    return EmissionResult(output_expressions=emit_multi_output_assignment(source, context.materialized_output_ports))
+    return EmissionResult(
+        output_expressions=emit_multi_output_assignment(source, context.materialized_output_ports)
+    )
+
 
 ###############################################################################
 def _constant(context: NodeEmitterContext) -> EmissionResult:
@@ -23,32 +26,62 @@ def _constant(context: NodeEmitterContext) -> EmissionResult:
     expression = f"torch.as_tensor({parameters.get('value', 0)!r}, dtype=getattr(torch, {parameters.get('dtype', 'float32')!r})).expand({tuple(parameters.get('shape', [1]))!r})"
     return EmissionResult(output_expressions={context.materialized_output_ports[0].id: expression})
 
+
 ###############################################################################
 def _parameter(context: NodeEmitterContext) -> EmissionResult:
-    return EmissionResult(output_expressions={context.materialized_output_ports[0].id: f"self.{context.canonical_ir_node.variable_name}"})
+    return EmissionResult(
+        output_expressions={
+            context.materialized_output_ports[
+                0
+            ].id: f"self.{context.canonical_ir_node.variable_name}"
+        }
+    )
+
 
 ###############################################################################
 def _index(context: NodeEmitterContext) -> EmissionResult:
     source = next(iter(context.input_expressions_by_target_port.values()))
     expression = safe_index_expression(context.normalized_parameters.get("expression", ":"))
-    return EmissionResult(output_expressions={context.materialized_output_ports[0].id: expression.replace("x", source, 1)})
+    return EmissionResult(
+        output_expressions={
+            context.materialized_output_ports[0].id: expression.replace("x", source, 1)
+        }
+    )
+
 
 ###############################################################################
 def _average(context: NodeEmitterContext) -> EmissionResult:
     inputs = list(context.input_expressions_by_target_port.values())
-    return EmissionResult(output_expressions={context.materialized_output_ports[0].id: f"torch.stack([{', '.join(inputs)}], dim=0).sum(dim=0) / {len(inputs)}"})
+    return EmissionResult(
+        output_expressions={
+            context.materialized_output_ports[
+                0
+            ].id: f"torch.stack([{', '.join(inputs)}], dim=0).sum(dim=0) / {len(inputs)}"
+        }
+    )
+
 
 ###############################################################################
 def _split(context: NodeEmitterContext) -> EmissionResult:
     source = next(iter(context.input_expressions_by_target_port.values()))
     parameters = context.normalized_parameters
     expression = f"torch.tensor_split({source}, {int(parameters.get('sections', 2))}, dim={int(parameters.get('axis', -1))})"
-    return EmissionResult(output_expressions=emit_multi_output_assignment(expression, context.materialized_output_ports))
+    return EmissionResult(
+        output_expressions=emit_multi_output_assignment(
+            expression, context.materialized_output_ports
+        )
+    )
+
 
 ###############################################################################
 def _detection(context: NodeEmitterContext) -> EmissionResult:
     expression = "(" + ", ".join(context.input_expressions_by_target_port.values()) + ")"
-    return EmissionResult(output_expressions=emit_multi_output_assignment(expression, context.materialized_output_ports))
+    return EmissionResult(
+        output_expressions=emit_multi_output_assignment(
+            expression, context.materialized_output_ports
+        )
+    )
+
 
 ###############################################################################
 def _activation(context: NodeEmitterContext) -> EmissionResult:
@@ -70,6 +103,7 @@ def _activation(context: NodeEmitterContext) -> EmissionResult:
         expression = f"({expression}).to(dtype=getattr(torch, {dtype!r}))"
     return EmissionResult(output_expressions={context.materialized_output_ports[0].id: expression})
 
+
 ###############################################################################
 def _dropout(context: NodeEmitterContext) -> EmissionResult:
     source = next(iter(context.input_expressions_by_target_port.values()))
@@ -79,6 +113,7 @@ def _dropout(context: NodeEmitterContext) -> EmissionResult:
         expression = f"({expression}).to(dtype=getattr(torch, {dtype!r}))"
     return EmissionResult(output_expressions={context.materialized_output_ports[0].id: expression})
 
+
 ###############################################################################
 def _flatten(context: NodeEmitterContext) -> EmissionResult:
     source = next(iter(context.input_expressions_by_target_port.values()))
@@ -87,6 +122,7 @@ def _flatten(context: NodeEmitterContext) -> EmissionResult:
     if dtype is not None:
         expression = f"({expression}).to(dtype=getattr(torch, {dtype!r}))"
     return EmissionResult(output_expressions={context.materialized_output_ports[0].id: expression})
+
 
 ###############################################################################
 def _conv1d(context: NodeEmitterContext) -> EmissionResult:
@@ -129,6 +165,7 @@ def _conv1d(context: NodeEmitterContext) -> EmissionResult:
         output_expressions={context.materialized_output_ports[0].id: expression},
     )
 
+
 ###############################################################################
 def _conv2d(context: NodeEmitterContext) -> EmissionResult:
     source = next(iter(context.input_expressions_by_target_port.values()))
@@ -170,6 +207,7 @@ def _conv2d(context: NodeEmitterContext) -> EmissionResult:
         output_expressions={context.materialized_output_ports[0].id: expression},
     )
 
+
 ###############################################################################
 def _conv3d(context: NodeEmitterContext) -> EmissionResult:
     source = next(iter(context.input_expressions_by_target_port.values()))
@@ -183,9 +221,7 @@ def _conv3d(context: NodeEmitterContext) -> EmissionResult:
     conv_input = f"{name}_input"
     setup = [f"{conv_input} = {source}"]
     if data_format == "channels_last":
-        setup.append(
-            f"{conv_input} = {conv_input}.permute((0, 4, 1, 2, 3)).contiguous()"
-        )
+        setup.append(f"{conv_input} = {conv_input}.permute((0, 4, 1, 2, 3)).contiguous()")
     if padding == "same":
         setup.append(
             f"{conv_input} = _same_pad_nd({conv_input}, {kernel_size!r}, "
@@ -193,9 +229,7 @@ def _conv3d(context: NodeEmitterContext) -> EmissionResult:
         )
     setup.append(f"{name} = self.{name}({conv_input})")
     if data_format == "channels_last":
-        setup.append(
-            f"{name} = {name}.permute((0, 2, 3, 4, 1)).contiguous()"
-        )
+        setup.append(f"{name} = {name}.permute((0, 2, 3, 4, 1)).contiguous()")
     activation = str(parameters.get("activation", "linear"))
     expression = name
     if activation != "linear":
@@ -215,6 +249,7 @@ def _conv3d(context: NodeEmitterContext) -> EmissionResult:
         setup_statements=tuple(setup),
         output_expressions={context.materialized_output_ports[0].id: expression},
     )
+
 
 ###############################################################################
 def _dense(context: NodeEmitterContext) -> EmissionResult:
@@ -238,14 +273,20 @@ def _dense(context: NodeEmitterContext) -> EmissionResult:
         expression = f"({expression}).to(dtype=getattr(torch, {parameters['dtype']!r}))"
     return EmissionResult(output_expressions={context.materialized_output_ports[0].id: expression})
 
+
 ###############################################################################
 def _reshape(context: NodeEmitterContext) -> EmissionResult:
     source = next(iter(context.input_expressions_by_target_port.values()))
-    target_shape = tuple(int(value) for value in context.normalized_parameters.get("target_shape", [-1]))
+    target_shape = tuple(
+        int(value) for value in context.normalized_parameters.get("target_shape", [-1])
+    )
     expression = f"torch.reshape({source}, ({source}.shape[0],) + {target_shape!r})"
     if context.normalized_parameters.get("dtype") is not None:
-        expression = f"({expression}).to(dtype=getattr(torch, {context.normalized_parameters['dtype']!r}))"
+        expression = (
+            f"({expression}).to(dtype=getattr(torch, {context.normalized_parameters['dtype']!r}))"
+        )
     return EmissionResult(output_expressions={context.materialized_output_ports[0].id: expression})
+
 
 ###############################################################################
 def _permute(context: NodeEmitterContext) -> EmissionResult:
@@ -253,8 +294,11 @@ def _permute(context: NodeEmitterContext) -> EmissionResult:
     axes = tuple(int(value) for value in context.normalized_parameters.get("axes", [2, 1]))
     expression = f"{source}.permute((0,) + {axes!r})"
     if context.normalized_parameters.get("dtype") is not None:
-        expression = f"({expression}).to(dtype=getattr(torch, {context.normalized_parameters['dtype']!r}))"
+        expression = (
+            f"({expression}).to(dtype=getattr(torch, {context.normalized_parameters['dtype']!r}))"
+        )
     return EmissionResult(output_expressions={context.materialized_output_ports[0].id: expression})
+
 
 ###############################################################################
 def _repeat(context: NodeEmitterContext) -> EmissionResult:
@@ -270,6 +314,7 @@ def _repeat(context: NodeEmitterContext) -> EmissionResult:
     if parameters.get("dtype") is not None:
         expression = f"({expression}).to(dtype=getattr(torch, {parameters['dtype']!r}))"
     return EmissionResult(output_expressions={context.materialized_output_ports[0].id: expression})
+
 
 ###############################################################################
 def build_registry() -> NodeEmitterRegistry:
@@ -334,9 +379,7 @@ def build_registry() -> NodeEmitterRegistry:
     }.items():
         registry.register(adapter, emitter, authoritative=adapter in authoritative_adapters)
     registry.declare_parameter_ids("constant", {"shape", "value", "dtype"})
-    registry.declare_parameter_ids(
-        "parameter", {"shape", "initializer", "dtype", "trainable"}
-    )
+    registry.declare_parameter_ids("parameter", {"shape", "initializer", "dtype", "trainable"})
     registry.declare_parameter_ids("average", set())
     registry.declare_parameter_ids("split", {"sections", "axis"})
     registry.declare_parameter_ids("detection", set())

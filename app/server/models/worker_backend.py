@@ -96,6 +96,7 @@ _BACKEND_MODULES = {
     ExecutionBackend.JAX: "models.jax_worker",
 }
 
+
 ###############################################################################
 def configure_startup_environment(config: WorkerConfiguration) -> None:
     """Set process-wide visibility before the selected backend module is loaded."""
@@ -128,6 +129,7 @@ def configure_startup_environment(config: WorkerConfiguration) -> None:
     elif policy is MemoryPolicyKind.JAX_PLATFORM_ALLOCATOR:
         os.environ["XLA_PYTHON_CLIENT_ALLOCATOR"] = "platform"
 
+
 ###############################################################################
 def load_backend_worker(backend: ExecutionBackend) -> BackendWorker:
     """Load exactly one optional framework implementation in the fresh worker."""
@@ -135,6 +137,7 @@ def load_backend_worker(backend: ExecutionBackend) -> BackendWorker:
     module = importlib.import_module(_BACKEND_MODULES[backend])
     factory = cast(Callable[[], BackendWorker], module.__dict__["create_worker"])
     return factory()
+
 
 ###############################################################################
 def run_keras_smoke(
@@ -163,7 +166,8 @@ def run_keras_smoke(
 
     actual_outputs: list[Any] = (
         list(cast(list[Any] | tuple[Any, ...], output_values))
-        if isinstance(output_values, (list, tuple)) else [output_values]
+        if isinstance(output_values, (list, tuple))
+        else [output_values]
     )
     synchronize(actual_outputs)
     graph_inputs = input_nodes(graph, get_node_catalog())
@@ -190,6 +194,7 @@ def run_keras_smoke(
         "duration_ms": round((time.perf_counter() - started) * 1000, 1),
         "compilation": _configured_compilation_summary(graph, "keras"),
     }
+
 
 ###############################################################################
 def _inspection_input_arrays(graph: ModelGraph, *, seed: int) -> list[np.ndarray]:
@@ -234,6 +239,7 @@ def _inspection_input_arrays(graph: ModelGraph, *, seed: int) -> list[np.ndarray
             raise ValueError(f"unsupported_dtype: input node '{node.id}' uses {dtype}")
         result.append(values)
     return result
+
 
 ###############################################################################
 def run_keras_inspection(
@@ -290,7 +296,11 @@ def run_keras_inspection(
             )
         probe = keras_module.Model(inputs=model.inputs, outputs=probe_values)
         raw_values: Any = probe(model_input, training=False)
-        actual_values: list[Any] = list(cast(list[Any] | tuple[Any, ...], raw_values)) if isinstance(raw_values, (list, tuple)) else [raw_values]
+        actual_values: list[Any] = (
+            list(cast(list[Any] | tuple[Any, ...], raw_values))
+            if isinstance(raw_values, (list, tuple))
+            else [raw_values]
+        )
         trace: dict[str, dict[str, Any]] = {}
         for (node_id, port_id, item_index), value in zip(probe_keys, actual_values, strict=True):
             node_trace = trace.setdefault(node_id, {})
@@ -323,8 +333,15 @@ def run_keras_inspection(
             inputs=arrays,
             output_root=output_root,
         )
-        result.update({"status": "succeeded", "device_name": capabilities.get("device_name", "CPU"), "accelerator": capabilities.get("accelerator", "cpu")})
+        result.update(
+            {
+                "status": "succeeded",
+                "device_name": capabilities.get("device_name", "CPU"),
+                "accelerator": capabilities.get("accelerator", "cpu"),
+            }
+        )
         return result
+
 
 ###############################################################################
 def run_native_inspection(
@@ -358,7 +375,9 @@ def run_native_inspection(
     # bypass explicitly.
     inspection_graph = graph.model_copy(deep=True)
     if compiler_enabled:
-        inspection_configuration = getattr(inspection_graph.model_configuration.native, backend.value)
+        inspection_configuration = getattr(
+            inspection_graph.model_configuration.native, backend.value
+        )
         parameters = dict(inspection_configuration.compiler.parameters)
         parameters["jit_compile" if backend is ExecutionBackend.TENSORFLOW else "enabled"] = False
         inspection_configuration.compiler = inspection_configuration.compiler.model_copy(
@@ -409,8 +428,15 @@ def run_native_inspection(
             output_root=output_root,
             compiler_mode=compiler_mode,
         )
-        result.update({"status": "succeeded", "device_name": capabilities.get("device_name", "CPU"), "accelerator": capabilities.get("accelerator", "cpu")})
+        result.update(
+            {
+                "status": "succeeded",
+                "device_name": capabilities.get("device_name", "CPU"),
+                "accelerator": capabilities.get("accelerator", "cpu"),
+            }
+        )
         return result
+
 
 ###############################################################################
 def run_native_smoke(
@@ -430,7 +456,9 @@ def run_native_smoke(
     started = time.perf_counter()
     checkpoint()
     with scope:
-        handle = build_native_model(graph, backend, checkpoint=checkpoint, compilation_catalog=compilation_catalog)
+        handle = build_native_model(
+            graph, backend, checkpoint=checkpoint, compilation_catalog=compilation_catalog
+        )
         checkpoint()
         actual_outputs = forward_native(handle)
         compilation = _verify_native_compilation(graph, handle, checkpoint)
@@ -460,6 +488,7 @@ def run_native_smoke(
         "training": "not_run",
     }
 
+
 ###############################################################################
 def _configured_compilation_summary(graph: ModelGraph, api: str) -> dict[str, object]:
     configuration = (
@@ -480,17 +509,22 @@ def _configured_compilation_summary(graph: ModelGraph, api: str) -> dict[str, ob
             "instantiated": True,
         },
         "losses": {
-            output.name: _compilation_summary_value(selected_output_value(compilation.losses, output, None))
+            output.name: _compilation_summary_value(
+                selected_output_value(compilation.losses, output, None)
+            )
             for output in output_items
             if selected_output_value(compilation.losses, output, None) is not None
         },
         "metrics": {
-            output.name: _compilation_summary_value(selected_output_value(compilation.metrics, output, []))
+            output.name: _compilation_summary_value(
+                selected_output_value(compilation.metrics, output, [])
+            )
             for output in output_items
             if selected_output_value(compilation.metrics, output, [])
         },
         "training": "not_run",
     }
+
 
 ###############################################################################
 def _compilation_summary_value(value: Any) -> Any:
@@ -504,6 +538,7 @@ def _compilation_summary_value(value: Any) -> Any:
 def _mapping_or_none(value: Any) -> dict[str, Any] | None:
     return cast(dict[str, Any], value) if isinstance(value, dict) else None
 
+
 ###############################################################################
 def _output_metadata(output: Any, tensor: Any) -> dict[str, object]:
     metadata: dict[str, object] = {
@@ -514,6 +549,7 @@ def _output_metadata(output: Any, tensor: Any) -> dict[str, object]:
     if output.binding.port_id != "output" or output.name != output.binding.node_id:
         metadata.update({"port_id": output.binding.port_id, "name": output.name})
     return metadata
+
 
 ###############################################################################
 def _verify_native_compilation(
@@ -534,14 +570,15 @@ def _verify_native_compilation(
     compilation: dict[str, Any] = cast(dict[str, Any], handle.compilation)
     output_bindings = resolved_outputs(graph, get_node_catalog())
     output_values = {
-        output.name: value
-        for output, value in zip(output_bindings, handle.outputs, strict=True)
+        output.name: value for output, value in zip(output_bindings, handle.outputs, strict=True)
     }
     loss_functions: dict[str, Any] = cast(dict[str, Any], compilation.get("loss_functions", {}))
     loss_objects: dict[str, Any] = cast(dict[str, Any], compilation.get("losses", {}))
     metric_functions: dict[str, Any] = cast(dict[str, Any], compilation.get("metric_functions", {}))
     target_contracts: dict[str, Any] = cast(dict[str, Any], compilation.get("target_contracts", {}))
-    metric_target_contracts: dict[str, Any] = cast(dict[str, Any], compilation.get("metric_target_contracts", {}))
+    metric_target_contracts: dict[str, Any] = cast(
+        dict[str, Any], compilation.get("metric_target_contracts", {})
+    )
     loss_summary: dict[str, object] = {}
     metric_summary: dict[str, object] = {}
     with torch.no_grad():
@@ -554,9 +591,7 @@ def _verify_native_compilation(
             loss_summary[output_id] = {
                 "id": loss_object.get("id") if loss_object is not None else None,
                 "parameters": (
-                    loss_object.get("parameters", {})
-                    if loss_object is not None
-                    else {}
+                    loss_object.get("parameters", {}) if loss_object is not None else {}
                 ),
                 "value": float(value.detach().cpu().item()),
                 "target_contract": contract,
@@ -589,6 +624,7 @@ def _verify_native_compilation(
         "training": "not_run",
     }
 
+
 ###############################################################################
 def _synthetic_target(prediction: Any, contract: str) -> Any:
     torch = cast(Any, importlib.import_module("torch"))
@@ -603,6 +639,7 @@ def _synthetic_target(prediction: Any, contract: str) -> Any:
         width = max(int(prediction.shape[-1]), 1)
         return torch.full_like(prediction, 1.0 / width, dtype=torch.float32)
     return torch.zeros_like(prediction, dtype=torch.float32)
+
 
 ###############################################################################
 def _assert_finite_scalar(value: Any, description: str) -> None:
@@ -665,6 +702,7 @@ def _jax_scalar(value: Any, description: str) -> float:
         raise RuntimeError(f"Native JAX {description} was not finite")
     return float(array.reshape(-1)[0])
 
+
 ###############################################################################
 def _verify_tensorflow_compilation(
     graph: ModelGraph,
@@ -676,21 +714,25 @@ def _verify_tensorflow_compilation(
     compilation: dict[str, Any] = cast(dict[str, Any], handle.compilation)
     output_bindings = resolved_outputs(graph, get_node_catalog())
     output_values = {
-        output.name: value
-        for output, value in zip(output_bindings, handle.outputs, strict=True)
+        output.name: value for output, value in zip(output_bindings, handle.outputs, strict=True)
     }
     loss_functions: dict[str, Any] = cast(dict[str, Any], compilation.get("loss_functions", {}))
     loss_objects: dict[str, Any] = cast(dict[str, Any], compilation.get("losses", {}))
     metric_functions: dict[str, Any] = cast(dict[str, Any], compilation.get("metric_functions", {}))
     target_contracts: dict[str, Any] = cast(dict[str, Any], compilation.get("target_contracts", {}))
-    metric_target_contracts: dict[str, Any] = cast(dict[str, Any], compilation.get("metric_target_contracts", {}))
+    metric_target_contracts: dict[str, Any] = cast(
+        dict[str, Any], compilation.get("metric_target_contracts", {})
+    )
     loss_summary: dict[str, object] = {}
     metric_summary: dict[str, object] = {}
 
     for output_id, function in loss_functions.items():
         prediction = output_values[output_id]
         contract = str(target_contracts.get(output_id, "continuous_same_shape"))
-        value = _tensorflow_scalar(function(prediction, _tensorflow_target_for(prediction, contract)), f"loss for output {output_id}")
+        value = _tensorflow_scalar(
+            function(prediction, _tensorflow_target_for(prediction, contract)),
+            f"loss for output {output_id}",
+        )
         loss_object = _mapping_or_none(loss_objects.get(output_id))
         loss_summary[output_id] = {
             "id": loss_object.get("id") if loss_object is not None else None,
@@ -731,7 +773,9 @@ def _verify_tensorflow_compilation(
             for previous, variable in zip(before, trainable_variables, strict=True)
         )
         if not optimizer_changed:
-            raise RuntimeError("Native TensorFlow optimizer update did not change a trainable value")
+            raise RuntimeError(
+                "Native TensorFlow optimizer update did not change a trainable value"
+            )
         if not all(np.isfinite(variable.numpy()).all() for variable in trainable_variables):
             raise RuntimeError("Native TensorFlow optimizer update produced a non-finite value")
 
@@ -748,6 +792,7 @@ def _verify_tensorflow_compilation(
         "training": "not_run",
     }
 
+
 ###############################################################################
 def _verify_jax_compilation(
     graph: ModelGraph,
@@ -761,21 +806,25 @@ def _verify_jax_compilation(
     compilation: dict[str, Any] = cast(dict[str, Any], handle.compilation)
     output_bindings = resolved_outputs(graph, get_node_catalog())
     output_values = {
-        output.name: value
-        for output, value in zip(output_bindings, handle.outputs, strict=True)
+        output.name: value for output, value in zip(output_bindings, handle.outputs, strict=True)
     }
     loss_functions: dict[str, Any] = cast(dict[str, Any], compilation.get("loss_functions", {}))
     loss_objects: dict[str, Any] = cast(dict[str, Any], compilation.get("losses", {}))
     metric_functions: dict[str, Any] = cast(dict[str, Any], compilation.get("metric_functions", {}))
     target_contracts: dict[str, Any] = cast(dict[str, Any], compilation.get("target_contracts", {}))
-    metric_target_contracts: dict[str, Any] = cast(dict[str, Any], compilation.get("metric_target_contracts", {}))
+    metric_target_contracts: dict[str, Any] = cast(
+        dict[str, Any], compilation.get("metric_target_contracts", {})
+    )
     loss_summary: dict[str, object] = {}
     metric_summary: dict[str, object] = {}
 
     for output_id, function in loss_functions.items():
         prediction = output_values[output_id]
         contract = str(target_contracts.get(output_id, "continuous_same_shape"))
-        value = _jax_scalar(function(prediction, _jax_target_for(prediction, contract)), f"loss for output {output_id}")
+        value = _jax_scalar(
+            function(prediction, _jax_target_for(prediction, contract)),
+            f"loss for output {output_id}",
+        )
         loss_object = _mapping_or_none(loss_objects.get(output_id))
         loss_summary[output_id] = {
             "id": loss_object.get("id") if loss_object is not None else None,
@@ -831,6 +880,7 @@ def _verify_jax_compilation(
         "training": "not_run",
     }
 
+
 ###############################################################################
 def run_model_export(
     graph: ModelGraph,
@@ -866,6 +916,7 @@ def run_model_export(
         compilation_catalog=compilation_catalog,
     )
 
+
 ###############################################################################
 def _dummy_inputs(keras_module: Any, model: Any, graph: ModelGraph) -> list[Any]:
     # Functional Validation is an execution smoke check. Keep the historical
@@ -884,10 +935,8 @@ def _dummy_inputs(keras_module: Any, model: Any, graph: ModelGraph) -> list[Any]
         if any(node.definition_id in domain_sensitive for node in graph.nodes)
         else keras_module.ops.zeros
     )
-    return [
-        fill(_concrete_shape(tensor), dtype=_dtype_name(tensor))
-        for tensor in model.inputs
-    ]
+    return [fill(_concrete_shape(tensor), dtype=_dtype_name(tensor)) for tensor in model.inputs]
+
 
 ###############################################################################
 def _concrete_shape(tensor: Any) -> list[int]:
@@ -901,11 +950,13 @@ def _concrete_shape(tensor: Any) -> list[int]:
         result.append(value if value > 0 else 1)
     return result
 
+
 ###############################################################################
 def _dtype_name(tensor: Any) -> str:
     dtype = getattr(tensor, "dtype", "float32")
     name = str(getattr(dtype, "name", dtype))
     return name.rsplit(".", 1)[-1]
+
 
 ###############################################################################
 def empty_memory_metrics() -> dict[str, int | None]:

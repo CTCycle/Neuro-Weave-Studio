@@ -13,6 +13,7 @@ from validation.safe_expression import SafeExpressionError, validate_safe_expres
 class ParameterValueError(ValueError):
     pass
 
+
 ###############################################################################
 def condition_matches(condition: dict[str, Any], parameters: dict[str, Any]) -> bool:
     for parameter_id, expected in condition.items():
@@ -32,6 +33,7 @@ def condition_matches(condition: dict[str, Any], parameters: dict[str, Any]) -> 
         elif actual != expected:
             return False
     return True
+
 
 ###############################################################################
 def _value_matches_schema(schema: ParameterValueSchema, value: Any) -> bool:
@@ -66,6 +68,7 @@ def _value_matches_schema(schema: ParameterValueSchema, value: Any) -> bool:
     if schema.type in {"initializer", "regularizer", "constraint"}:
         return isinstance(value, (str, dict))
     return True
+
 
 ###############################################################################
 def parameter_type_matches(parameter: ParameterDefinition, value: Any) -> bool:
@@ -103,11 +106,13 @@ def parameter_type_matches(parameter: ParameterDefinition, value: Any) -> bool:
         return isinstance(value, list)
     return True
 
+
 ###############################################################################
 def _default(parameter: ParameterDefinition) -> Any:
     if "editor_default" in parameter.model_fields_set:
         return parameter.editor_default
     return parameter.default
+
 
 ###############################################################################
 def _validate_constraints(parameter: ParameterDefinition, value: Any) -> None:
@@ -144,9 +149,7 @@ def _validate_constraints(parameter: ParameterDefinition, value: Any) -> None:
     item_minimum = constraints.get("item_min")
     item_maximum = constraints.get("item_max")
     numeric_items = [
-        item
-        for item in items
-        if isinstance(item, int | float) and not isinstance(item, bool)
+        item for item in items if isinstance(item, int | float) and not isinstance(item, bool)
     ]
     if isinstance(item_minimum, int | float) and any(item < item_minimum for item in numeric_items):
         raise ParameterValueError(
@@ -157,6 +160,7 @@ def _validate_constraints(parameter: ParameterDefinition, value: Any) -> None:
             f"Parameter '{parameter.display_name}' contains a value above {item_maximum}"
         )
 
+
 ###############################################################################
 def normalize_manifest_parameters(
     manifest: NodeManifest,
@@ -165,9 +169,7 @@ def normalize_manifest_parameters(
     known = {parameter.id: parameter for parameter in manifest.parameters}
     unknown = sorted(set(supplied) - set(known))
     if unknown:
-        raise ParameterValueError(
-            f"Unknown parameters for {manifest.id}: {', '.join(unknown)}"
-        )
+        raise ParameterValueError(f"Unknown parameters for {manifest.id}: {', '.join(unknown)}")
     values = {parameter.id: _default(parameter) for parameter in manifest.parameters}
     values.update(supplied)
     for parameter in manifest.parameters:
@@ -182,9 +184,7 @@ def normalize_manifest_parameters(
             raise ParameterValueError(f"Parameter '{parameter.display_name}' is required")
         if value is None:
             if supplied_value and not parameter.nullable:
-                raise ParameterValueError(
-                    f"Parameter '{parameter.display_name}' cannot be null"
-                )
+                raise ParameterValueError(f"Parameter '{parameter.display_name}' cannot be null")
             continue
         if not parameter_type_matches(parameter, value):
             raise ParameterValueError(
@@ -202,8 +202,10 @@ def normalize_manifest_parameters(
             raise ParameterValueError(
                 f"Parameter '{parameter.display_name}' is disabled by the current configuration"
             )
-        if parameter.type == "shape" and isinstance(value, list) and any(
-            item == 0 for item in cast(list[Any], value) if isinstance(item, int)
+        if (
+            parameter.type == "shape"
+            and isinstance(value, list)
+            and any(item == 0 for item in cast(list[Any], value) if isinstance(item, int))
         ):
             raise ParameterValueError("Shape dimensions cannot be zero")
         if parameter.type == "expression" and isinstance(value, str):

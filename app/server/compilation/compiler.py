@@ -22,6 +22,7 @@ def _variable_name(node_id: str) -> str:
         value = f"node_{value}"
     return value or "node"
 
+
 ###############################################################################
 def compile_to_ir(
     graph: ModelGraph,
@@ -71,7 +72,9 @@ def compile_to_ir(
         keras_enabled=keras_enabled,
         ordered_nodes=ordered_nodes,
         input_node_ids=[node.id for node in resolved_input_nodes],
-        output_node_ids=list(dict.fromkeys(binding.node_id for binding in resolved_output_bindings)),
+        output_node_ids=list(
+            dict.fromkeys(binding.node_id for binding in resolved_output_bindings)
+        ),
         output_bindings=resolved_output_bindings,
         shape_summaries=(
             shape_summaries if shape_summaries is not None else infer_shapes(graph, catalog)

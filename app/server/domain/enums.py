@@ -12,11 +12,13 @@ class ExecutionBackend(StrEnum):
     PYTORCH = "pytorch"
     JAX = "jax"
 
+
 ###############################################################################
 def keras_backend_value(backend: ExecutionBackend) -> str:
     """Map the public PyTorch id to the Keras worker value ``torch``."""
 
     return "torch" if backend is ExecutionBackend.PYTORCH else backend.value
+
 
 ###############################################################################
 class ValidationStatus(StrEnum):
@@ -24,12 +26,14 @@ class ValidationStatus(StrEnum):
     VALID = "valid"
     INVALID = "invalid"
 
+
 ###############################################################################
 class DiagnosticSeverity(StrEnum):
     ERROR = "error"
     WARNING = "warning"
     COMPATIBILITY = "compatibility"
     INFO = "info"
+
 
 ###############################################################################
 class DataType(StrEnum):
@@ -39,6 +43,7 @@ class DataType(StrEnum):
     INT32 = "int32"
     INT64 = "int64"
     BOOL = "bool"
+
 
 ###############################################################################
 class PortKind(StrEnum):

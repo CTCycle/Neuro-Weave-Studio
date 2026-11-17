@@ -58,13 +58,11 @@ def _error(
         details=details or {},
     )
 
+
 ###############################################################################
 def _output_selectors(outputs: Sequence[ResolvedOutput]) -> set[str]:
-    return {
-        selector
-        for output in outputs
-        for selector in output_selectors(output)
-    }
+    return {selector for output in outputs for selector in output_selectors(output)}
+
 
 ###############################################################################
 def _output_details(output: ResolvedOutput, task: str | None = None) -> dict[str, object]:
@@ -78,6 +76,7 @@ def _output_details(output: ResolvedOutput, task: str | None = None) -> dict[str
         details["task"] = task
     return details
 
+
 ###############################################################################
 def _matching_outputs(
     output_selector: str, outputs: Sequence[ResolvedOutput]
@@ -85,6 +84,7 @@ def _matching_outputs(
     if output_selector == "__default__":
         return list(outputs)
     return [output for output in outputs if output_selector in output_selectors(output)]
+
 
 ###############################################################################
 def _validate_optimizer(
@@ -161,6 +161,7 @@ def _validate_optimizer(
                 )
             )
     return diagnostics
+
 
 ###############################################################################
 def _validate_mappings(
@@ -261,6 +262,7 @@ def _validate_mappings(
                     )
     return diagnostics
 
+
 ###############################################################################
 def _terminal_head(graph: ModelGraph, output: ResolvedOutput) -> tuple[str | None, int | None]:
     """Find the final activation and class width for one selected output."""
@@ -276,7 +278,11 @@ def _terminal_head(graph: ModelGraph, output: ResolvedOutput) -> tuple[str | Non
     while current is not None and current.id not in visited:
         visited.add(current.id)
         node = current
-        if node is output.node and output.manifest is not None and output.manifest.semantic_role == "output_adapter":
+        if (
+            node is output.node
+            and output.manifest is not None
+            and output.manifest.semantic_role == "output_adapter"
+        ):
             source_id = incoming.get(node.id)
             current = nodes.get(source_id) if source_id is not None else None
             continue
@@ -299,6 +305,7 @@ def _terminal_head(graph: ModelGraph, output: ResolvedOutput) -> tuple[str | Non
         current = nodes.get(source_id) if source_id is not None else None
     return None, None
 
+
 ###############################################################################
 def _output_task(output: ResolvedOutput, width: int | None) -> str | None:
     definition_id = output.manifest.id if output.manifest is not None else None
@@ -307,6 +314,7 @@ def _output_task(output: ResolvedOutput, width: int | None) -> str | None:
     if definition_id == "output.classification" and width is not None:
         return "binary_classification" if width == 1 else "multiclass_classification"
     return None
+
 
 ###############################################################################
 def _validate_semantics(
@@ -359,15 +367,17 @@ def _validate_semantics(
                     "invalid_output_activation",
                     f"{output.manifest.id} requires a final {expected_activation} activation; received {activation or 'none'}",
                     node_id=node_id,
-                    details={**output_details, "expected": expected_activation, "received": activation},
+                    details={
+                        **output_details,
+                        "expected": expected_activation,
+                        "received": activation,
+                    },
                 )
             )
 
         selected_loss = selected_output_value(configuration.compilation.losses, output, None)
         loss = (
-            losses.get(selected_loss.id)
-            if isinstance(selected_loss, CompilationObject)
-            else None
+            losses.get(selected_loss.id) if isinstance(selected_loss, CompilationObject) else None
         )
         if loss is not None:
             if task not in loss.supported_tasks:
@@ -431,6 +441,7 @@ def _validate_semantics(
                     )
     return diagnostics
 
+
 ###############################################################################
 def validate_model_configuration(
     graph: ModelGraph,
@@ -442,13 +453,13 @@ def validate_model_configuration(
     """Validate the selected backend's canonical compilation configuration."""
 
     catalog = catalog or get_compilation_catalog()
-    resolved = (
-        resolved_outputs(graph, get_node_catalog()) if outputs is None else list(outputs)
-    )
+    resolved = resolved_outputs(graph, get_node_catalog()) if outputs is None else list(outputs)
     if not keras_enabled:
         configuration = graph.model_configuration.native
         if execution_backend is ExecutionBackend.TENSORFLOW:
-            if not isinstance(configuration.tensorflow.compiler.parameters.get("jit_compile", False), bool):  # pyright: ignore[reportUnnecessaryIsInstance]
+            if not isinstance(
+                configuration.tensorflow.compiler.parameters.get("jit_compile", False), bool
+            ):  # pyright: ignore[reportUnnecessaryIsInstance]
                 return [
                     _error("invalid_native_compilation", "TensorFlow jit_compile must be boolean")
                 ]
@@ -494,14 +505,20 @@ def validate_model_configuration(
                 f"Initializer '{compilation.default_initializer.id}' is not supported",
             )
         )
-    if compilation.default_regularizer and compilation.default_regularizer.id not in supported_regularizers:
+    if (
+        compilation.default_regularizer
+        and compilation.default_regularizer.id not in supported_regularizers
+    ):
         diagnostics.append(
             _error(
                 "invalid_default_regularizer",
                 f"Regularizer '{compilation.default_regularizer.id}' is not supported",
             )
         )
-    if compilation.default_constraint and compilation.default_constraint.id not in supported_constraints:
+    if (
+        compilation.default_constraint
+        and compilation.default_constraint.id not in supported_constraints
+    ):
         diagnostics.append(
             _error(
                 "invalid_default_constraint",

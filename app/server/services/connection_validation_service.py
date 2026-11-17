@@ -83,14 +83,17 @@ class ConnectionValidationService:
             return ValidationDiagnostic(
                 code=diagnostic_code,
                 severity=DiagnosticSeverity.COMPATIBILITY,
-                message=compatibility.reason or "The node is unavailable for the selected execution profile.",
+                message=compatibility.reason
+                or "The node is unavailable for the selected execution profile.",
                 node_id=node.id,
                 edge_id=edge_id,
                 execution_backend=execution_backend,
                 keras_enabled=keras_enabled,
                 details={
                     "reason_code": compatibility.reason_code,
-                    "notes": compatibility.mapping.notes if compatibility.mapping is not None else None,
+                    "notes": compatibility.mapping.notes
+                    if compatibility.mapping is not None
+                    else None,
                 },
             )
 

@@ -27,6 +27,7 @@ from domain.tensor_inspection import (
 
 MAX_VIEW_PAYLOAD_BYTES = 256 * 1024
 
+
 ###############################################################################
 def _json_safe(value: Any) -> Any:
     """Keep NaN/Infinity values valid for strict JSON responses."""
@@ -43,14 +44,15 @@ def _json_safe(value: Any) -> Any:
         return [_json_safe(item) for item in cast(tuple[Any, ...], value)]
     return value
 
+
 ###############################################################################
 class TensorInspectionError(RuntimeError):
-
     # -------------------------------------------------------------------------
     def __init__(self, code: str, message: str, *, status_code: int = 404) -> None:
         self.code = code
         self.status_code = status_code
         super().__init__(message)
+
 
 ###############################################################################
 def cleanup_inspection_sessions(root: Path) -> None:
@@ -72,6 +74,7 @@ def cleanup_inspection_sessions(root: Path) -> None:
     for _, path in sessions[3:]:
         shutil.rmtree(path, ignore_errors=True)
 
+
 ###############################################################################
 def _refresh_session(path: Path, session: TensorInspectionSession) -> None:
     temporary_path: Path | None = None
@@ -86,9 +89,9 @@ def _refresh_session(path: Path, session: TensorInspectionSession) -> None:
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)
 
+
 ###############################################################################
 class TensorInspectionService:
-
     # -------------------------------------------------------------------------
     def __init__(self, settings: Settings) -> None:
         self._root = settings.tensor_inspection_root
@@ -103,10 +106,14 @@ class TensorInspectionService:
     # -------------------------------------------------------------------------
     def _path(self, session_id: str) -> Path:
         if not session_id or not session_id.isalnum() or len(session_id) > 64:
-            raise TensorInspectionError("session_expired", "The tensor inspection session is unavailable")
+            raise TensorInspectionError(
+                "session_expired", "The tensor inspection session is unavailable"
+            )
         path = (self._root / session_id).resolve()
         if path.parent != self._root.resolve() or not path.is_dir():
-            raise TensorInspectionError("session_expired", "The tensor inspection session is unavailable")
+            raise TensorInspectionError(
+                "session_expired", "The tensor inspection session is unavailable"
+            )
         return path
 
     # -------------------------------------------------------------------------
@@ -117,10 +124,14 @@ class TensorInspectionService:
                 (path / "session.json").read_text(encoding="utf-8")
             )
         except (OSError, ValueError) as exc:
-            raise TensorInspectionError("session_expired", "The tensor inspection session is invalid") from exc
+            raise TensorInspectionError(
+                "session_expired", "The tensor inspection session is invalid"
+            ) from exc
         if session.expires_at <= datetime.now(UTC):
             shutil.rmtree(path, ignore_errors=True)
-            raise TensorInspectionError("session_expired", "The tensor inspection session has expired")
+            raise TensorInspectionError(
+                "session_expired", "The tensor inspection session has expired"
+            )
         if touch:
             session = session.model_copy(
                 update={"expires_at": datetime.now(UTC) + timedelta(seconds=self._ttl)}
@@ -145,7 +156,9 @@ class TensorInspectionService:
             for descriptor in [*node.inputs, *node.outputs]:
                 if descriptor.id == tensor_id or descriptor.storage_id == tensor_id:
                     return descriptor
-        raise TensorInspectionError("slice_out_of_bounds", "The selected tensor is not in this session", status_code=422)
+        raise TensorInspectionError(
+            "slice_out_of_bounds", "The selected tensor is not in this session", status_code=422
+        )
 
     # -------------------------------------------------------------------------
     def node(self, session_id: str, node_id: str) -> TensorInspectionNode:
@@ -153,10 +166,14 @@ class TensorInspectionService:
         for node in session.nodes:
             if node.node_id == node_id:
                 return node
-        raise TensorInspectionError("node_uninspectable", "The selected node is not in this session", status_code=422)
+        raise TensorInspectionError(
+            "node_uninspectable", "The selected node is not in this session", status_code=422
+        )
 
     # -------------------------------------------------------------------------
-    def view(self, session_id: str, request: TensorInspectionViewRequest) -> TensorInspectionViewResponse:
+    def view(
+        self, session_id: str, request: TensorInspectionViewRequest
+    ) -> TensorInspectionViewResponse:
         path, session = self._load(session_id)
         descriptor = self._descriptor(session, request.tensor_id)
         value_path = path / f"{descriptor.storage_id}.npy"
@@ -180,10 +197,18 @@ class TensorInspectionService:
             axes = [0] if rank else []
             fixed = {}
         else:
-            axes = request.display_axes or ([] if rank == 0 else [0] if rank == 1 else [rank - 2, rank - 1])
+            axes = request.display_axes or (
+                [] if rank == 0 else [0] if rank == 1 else [rank - 2, rank - 1]
+            )
             fixed = {int(axis): int(index) for axis, index in request.fixed_indices.items()}
-        if any(axis < 0 or axis >= rank for axis in axes) or len(axes) > 2 or len(set(axes)) != len(axes):
-            raise TensorInspectionError("slice_out_of_bounds", "Display axes are outside the tensor rank", status_code=422)
+        if (
+            any(axis < 0 or axis >= rank for axis in axes)
+            or len(axes) > 2
+            or len(set(axes)) != len(axes)
+        ):
+            raise TensorInspectionError(
+                "slice_out_of_bounds", "Display axes are outside the tensor rank", status_code=422
+            )
         if any(axis < 0 or axis >= rank for axis in fixed):
             raise TensorInspectionError(
                 "slice_out_of_bounds", "Fixed indices are outside the tensor rank", status_code=422
@@ -199,8 +224,12 @@ class TensorInspectionService:
                 continue
             index = fixed.get(axis, 0)
             if index < 0 or index >= shape[axis]:
-                raise TensorInspectionError("slice_out_of_bounds", f"Index {index} is outside axis {axis}", status_code=422)
-        slicer: list[int | slice] = [fixed.get(axis, 0) if axis not in axes else slice(None) for axis in range(rank)]
+                raise TensorInspectionError(
+                    "slice_out_of_bounds", f"Index {index} is outside axis {axis}", status_code=422
+                )
+        slicer: list[int | slice] = [
+            fixed.get(axis, 0) if axis not in axes else slice(None) for axis in range(rank)
+        ]
         selected = np.asarray(array[tuple(slicer)])
         original_display_order = [axis for axis in range(rank) if axis in axes]
         if len(axes) > 1 and original_display_order != axes:
@@ -234,7 +263,10 @@ class TensorInspectionService:
             view_shape = list(selected.shape) if total <= request.limit else [int(flat.size)]
             values = flat.tolist() if total > request.limit else selected.tolist()
         values = _json_safe(values)
-        if len(json.dumps(values, ensure_ascii=False, separators=(",", ":"))) > MAX_VIEW_PAYLOAD_BYTES:
+        if (
+            len(json.dumps(values, ensure_ascii=False, separators=(",", ":")))
+            > MAX_VIEW_PAYLOAD_BYTES
+        ):
             raise TensorInspectionError(
                 "payload_limit",
                 "The requested tensor view exceeds the 256 KiB response limit; reduce the point limit or slice dimensions",

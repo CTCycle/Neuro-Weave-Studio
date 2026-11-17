@@ -24,6 +24,7 @@ from validation.safe_expression import (
 class ShapeInferenceError(ValueError):
     pass
 
+
 ###############################################################################
 def _condition_matches(condition: dict[str, Any], parameters: dict[str, Any]) -> bool:
     for parameter_id, expected in condition.items():
@@ -44,6 +45,7 @@ def _condition_matches(condition: dict[str, Any], parameters: dict[str, Any]) ->
             return False
     return True
 
+
 ###############################################################################
 def _enabled_output_ports(manifest: Any, parameters: dict[str, Any]) -> list[Any]:
     return [
@@ -51,6 +53,7 @@ def _enabled_output_ports(manifest: Any, parameters: dict[str, Any]) -> list[Any
         for port in materialized_outputs(manifest, parameters)
         if _condition_matches(port.enabled_when, parameters)
     ]
+
 
 ###############################################################################
 def _source_shape(value: object, parameter_id: str) -> list[int]:
@@ -63,6 +66,7 @@ def _source_shape(value: object, parameter_id: str) -> list[int]:
     ):
         raise ShapeInferenceError(f"Parameter '{parameter_id}' must contain positive integers")
     return [int(dimension) for dimension in dimensions]
+
 
 ###############################################################################
 def _constant_value_shape(value: object) -> list[int]:
@@ -80,6 +84,7 @@ def _constant_value_shape(value: object) -> list[int]:
         raise ShapeInferenceError("Constant value must have a rectangular nested shape")
     return [len(items), *nested[0]]
 
+
 ###############################################################################
 def _constant_value_is_broadcastable(value: object, target_shape: list[int]) -> bool:
     value_shape = _constant_value_shape(value)
@@ -91,12 +96,14 @@ def _constant_value_is_broadcastable(value: object, target_shape: list[int]) -> 
         for value_dimension, target_dimension in zip(value_shape, aligned_target, strict=True)
     )
 
+
 ###############################################################################
 def _int_parameter(parameters: dict[str, Any], key: str, default: int | None = None) -> int:
     value = parameters.get(key, default)
     if not isinstance(value, int) or isinstance(value, bool):
         raise ShapeInferenceError(f"Parameter '{key}' must be an integer")
     return value
+
 
 ###############################################################################
 def _spatial_parameter(
@@ -114,6 +121,7 @@ def _spatial_parameter(
     if any(not isinstance(item, int) or isinstance(item, bool) or item <= 0 for item in items):
         raise ShapeInferenceError(f"Parameter '{key}' must contain positive integers")
     return [int(item) for item in items]
+
 
 ###############################################################################
 def _convolution_size(
@@ -140,6 +148,7 @@ def _convolution_size(
         raise ShapeInferenceError("Kernel and stride produce a non-positive output dimension")
     return result
 
+
 ###############################################################################
 def _optional_positive_int(
     parameters: dict[str, Any],
@@ -153,6 +162,7 @@ def _optional_positive_int(
         raise ShapeInferenceError(f"Parameter '{key}' must be a positive integer")
     return value
 
+
 ###############################################################################
 def _normalize_axis(axis: int, rank: int, *, allow_endpoint: bool = False) -> int:
     upper_bound = rank if allow_endpoint else rank - 1
@@ -160,6 +170,7 @@ def _normalize_axis(axis: int, rank: int, *, allow_endpoint: bool = False) -> in
     if normalized < 0 or normalized > upper_bound:
         raise ShapeInferenceError(f"Axis {axis} is outside rank {rank}")
     return normalized
+
 
 ###############################################################################
 def _valid_spatial_pair(item: Any) -> bool:
@@ -170,6 +181,7 @@ def _valid_spatial_pair(item: Any) -> bool:
         isinstance(value, int) and not isinstance(value, bool) and value >= 0
         for value in pair_values
     )
+
 
 ###############################################################################
 def _spatial_transform(
@@ -216,6 +228,7 @@ def _spatial_transform(
             shape[index] = None
     return TensorSpec(shape=shape, dtype=source.dtype)
 
+
 ###############################################################################
 def _upsample_shape(source: TensorSpec, parameters: dict[str, Any]) -> TensorSpec:
     size = parameters.get("size")
@@ -249,6 +262,7 @@ def _upsample_shape(source: TensorSpec, parameters: dict[str, Any]) -> TensorSpe
             shape[index] = None
     return TensorSpec(shape=shape, dtype=source.dtype)
 
+
 ###############################################################################
 def _attention_output_dimensions(
     parameters: dict[str, Any], query_dimension: int | None
@@ -270,6 +284,7 @@ def _attention_output_dimensions(
     ):
         raise ShapeInferenceError("Attention output_shape must contain positive integers")
     return [int(dimension) for dimension in dimensions], prod(dimensions)
+
 
 ###############################################################################
 def _attention_parameter_count(
@@ -294,6 +309,7 @@ def _attention_parameter_count(
         + (projection_bias + output_bias if use_bias else 0)
     )
 
+
 ###############################################################################
 def _operation_dtype(source: TensorSpec, output_dtype: str, parameters: dict[str, Any]) -> DataType:
     if output_dtype == "bool":
@@ -307,6 +323,7 @@ def _operation_dtype(source: TensorSpec, output_dtype: str, parameters: dict[str
         except ValueError as exc:
             raise ShapeInferenceError(f"Unsupported operation dtype '{value}'") from exc
     return source.dtype
+
 
 ###############################################################################
 def _slice_integer_literal(node: ast.AST) -> int | None:
@@ -326,6 +343,7 @@ def _slice_integer_literal(node: ast.AST) -> int | None:
         value = int(node.operand.value)
         return value if isinstance(node.op, ast.UAdd) else -value
     return None
+
 
 ###############################################################################
 def _slice_expression_shape(source: TensorSpec, expression: str) -> TensorSpec:
@@ -378,6 +396,7 @@ def _slice_expression_shape(source: TensorSpec, expression: str) -> TensorSpec:
         else:
             output_shape.append(None)
     return TensorSpec(shape=output_shape, dtype=source.dtype)
+
 
 ###############################################################################
 def _operation_shape(
@@ -591,6 +610,7 @@ def _operation_shape(
         return _slice_expression_shape(source, expression)
     raise ShapeInferenceError(f"No shape inference rule for operation behavior '{behavior}'")
 
+
 ###############################################################################
 def infer_shapes(graph: ModelGraph, catalog: NodeCatalog) -> list[ShapeSummary]:
     nodes = {node.id: node for node in graph.nodes}
@@ -630,26 +650,34 @@ def infer_shapes(graph: ModelGraph, catalog: NodeCatalog) -> list[ShapeSummary]:
                     else [None, *authored_shape]
                 )
                 if len(input_shape) < 2:
-                    raise ShapeInferenceError("Runtime input shape must contain at least one feature dimension")
+                    raise ShapeInferenceError(
+                        "Runtime input shape must contain at least one feature dimension"
+                    )
                 if any(
                     not isinstance(dimension, int | type(None))
                     or isinstance(dimension, bool)
                     or (isinstance(dimension, int) and dimension <= 0)
                     for dimension in input_shape
                 ):
-                    raise ShapeInferenceError("Runtime input shape must contain positive dimensions")
+                    raise ShapeInferenceError(
+                        "Runtime input shape must contain positive dimensions"
+                    )
                 output = TensorSpec(
                     shape=input_shape,
                     dtype=parameters.get("dtype", DataType.FLOAT32),
                 )
             else:
-                raise ShapeInferenceError(f"Source node '{node_id}' must use a constant or parameter shape rule")
+                raise ShapeInferenceError(
+                    f"Source node '{node_id}' must use a constant or parameter shape rule"
+                )
         elif rule in {"constant", "parameter"}:
             source_shape = _source_shape(parameters.get("shape", [1]), "shape")
             if rule == "constant":
                 value = parameters.get("value", 0)
                 if not _constant_value_is_broadcastable(value, source_shape):
-                    raise ShapeInferenceError("Constant value is not broadcastable to its declared shape")
+                    raise ShapeInferenceError(
+                        "Constant value is not broadcastable to its declared shape"
+                    )
                 parameter_count = 0
             else:
                 parameter_count = (
@@ -684,9 +712,7 @@ def infer_shapes(graph: ModelGraph, catalog: NodeCatalog) -> list[ShapeSummary]:
                             or shared_axis < 1
                             or shared_axis >= source.rank
                         ):
-                            raise ShapeInferenceError(
-                                "shared_axes must contain non-batch axes"
-                            )
+                            raise ShapeInferenceError("shared_axes must contain non-batch axes")
                         alpha_shape[shared_axis - 1] = 1
                 integer_alpha_shape = [
                     dimension for dimension in alpha_shape if isinstance(dimension, int)
@@ -723,9 +749,7 @@ def infer_shapes(graph: ModelGraph, catalog: NodeCatalog) -> list[ShapeSummary]:
                     )
                 else:
                     parameter_count = (
-                        normalized_dimension
-                        if isinstance(normalized_dimension, int)
-                        else None
+                        normalized_dimension if isinstance(normalized_dimension, int) else None
                     )
         elif rule == "dense":
             if not input_specs:
@@ -817,9 +841,7 @@ def infer_shapes(graph: ModelGraph, catalog: NodeCatalog) -> list[ShapeSummary]:
             repeats = _optional_positive_int(parameters, "repeats", 2)
             if node.definition_id == "layer.repeat" and axis == 1:
                 if source.rank != 2:
-                    raise ShapeInferenceError(
-                        "Repeat with axis 1 expects a rank-2 input"
-                    )
+                    raise ShapeInferenceError("Repeat with axis 1 expects a rank-2 input")
                 output = TensorSpec(
                     shape=[source.shape[0], repeats, source.shape[1]],
                     dtype=source.dtype,
@@ -879,8 +901,12 @@ def infer_shapes(graph: ModelGraph, catalog: NodeCatalog) -> list[ShapeSummary]:
                         f"Parameter 'output_padding' must contain {dimensions} non-negative integers"
                     )
                 output_padding = list(cast(list[int], padding_items))
-                if any(item >= stride for item, stride in zip(output_padding, strides, strict=True)):
-                    raise ShapeInferenceError("output_padding must be smaller than the corresponding stride")
+                if any(
+                    item >= stride for item, stride in zip(output_padding, strides, strict=True)
+                ):
+                    raise ShapeInferenceError(
+                        "output_padding must be smaller than the corresponding stride"
+                    )
             shape = list(source.shape)
             channel_index = dimensions + 1 if data_format == "channels_last" else 1
             spatial_indices = (
@@ -894,9 +920,7 @@ def infer_shapes(graph: ModelGraph, catalog: NodeCatalog) -> list[ShapeSummary]:
                 depth_multiplier = _optional_positive_int(parameters, "depth_multiplier", 1)
                 groups = input_channels if isinstance(input_channels, int) else None
                 output_channels = (
-                    input_channels * depth_multiplier
-                    if isinstance(input_channels, int)
-                    else None
+                    input_channels * depth_multiplier if isinstance(input_channels, int) else None
                 )
             else:
                 groups = _optional_positive_int(parameters, "groups", 1)
@@ -929,7 +953,9 @@ def infer_shapes(graph: ModelGraph, catalog: NodeCatalog) -> list[ShapeSummary]:
                 elif separable:
                     depth_multiplier = _optional_positive_int(parameters, "depth_multiplier", 1)
                     depth_channels = input_channels * depth_multiplier
-                    parameter_count = kernel_elements * depth_channels + depth_channels * output_channels
+                    parameter_count = (
+                        kernel_elements * depth_channels + depth_channels * output_channels
+                    )
                     if parameters.get("use_bias", True):
                         parameter_count += output_channels
                 else:
@@ -1008,11 +1034,9 @@ def infer_shapes(graph: ModelGraph, catalog: NodeCatalog) -> list[ShapeSummary]:
                 raise ShapeInferenceError("Recurrent layers require rank 3: batch, time, features")
             units = _int_parameter(parameters, "units", 64)
             return_sequences = bool(parameters.get("return_sequences", False))
-            cell = (
-                {"recurrent.simple_rnn": "simple_rnn", "recurrent.gru": "gru"}.get(
-                    node.definition_id,
-                    str(parameters.get("cell", "lstm")),
-                )
+            cell = {"recurrent.simple_rnn": "simple_rnn", "recurrent.gru": "gru"}.get(
+                node.definition_id,
+                str(parameters.get("cell", "lstm")),
             )
             multiplier = {"simple_rnn": 1, "gru": 3, "lstm": 4}.get(cell)
             if multiplier is None:
@@ -1043,21 +1067,11 @@ def infer_shapes(graph: ModelGraph, catalog: NodeCatalog) -> list[ShapeSummary]:
             )
             output = TensorSpec(shape=output_shape, dtype=source.dtype)
             input_features = source.shape[-1]
-            bias_vectors = (
-                2
-                if cell == "gru" and bool(parameters.get("reset_after", True))
-                else 1
-            )
-            bias_count = (
-                units * bias_vectors if bool(parameters.get("use_bias", True)) else 0
-            )
+            bias_vectors = 2 if cell == "gru" and bool(parameters.get("reset_after", True)) else 1
+            bias_count = units * bias_vectors if bool(parameters.get("use_bias", True)) else 0
             parameter_count = (
                 multiplier
-                * (
-                    input_features * units
-                    + (2 * layers - 1) * units * units
-                    + layers * bias_count
-                )
+                * (input_features * units + (2 * layers - 1) * units * units + layers * bias_count)
                 * (2 if node.definition_id == "recurrent.bidirectional" else 1)
                 if isinstance(input_features, int)
                 else None
@@ -1184,9 +1198,7 @@ def infer_shapes(graph: ModelGraph, catalog: NodeCatalog) -> list[ShapeSummary]:
                         cross_attention_count = _attention_parameter_count(
                             query_dimension=source_dimension,
                             context_dimension=(
-                                context_dimension
-                                if isinstance(context_dimension, int)
-                                else None
+                                context_dimension if isinstance(context_dimension, int) else None
                             ),
                             heads=heads,
                             key_dimension=key_dimension,
@@ -1206,7 +1218,8 @@ def infer_shapes(graph: ModelGraph, catalog: NodeCatalog) -> list[ShapeSummary]:
                     parameter_count = (
                         None
                         if attention_count is None
-                        else layer_count * (attention_count + feed_forward_count + normalization_count)
+                        else layer_count
+                        * (attention_count + feed_forward_count + normalization_count)
                     )
                 output = query
                 output_ports = _enabled_output_ports(manifest, parameters)
@@ -1337,15 +1350,17 @@ def infer_shapes(graph: ModelGraph, catalog: NodeCatalog) -> list[ShapeSummary]:
                 scores = input_specs_by_port.get("scores")
                 classes = input_specs_by_port.get("classes")
                 if boxes is None or scores is None or classes is None:
-                    raise ShapeInferenceError("Detection output requires boxes, scores, and classes")
+                    raise ShapeInferenceError(
+                        "Detection output requires boxes, scores, and classes"
+                    )
                 if boxes.rank < 2 or boxes.shape[-1] != 4:
                     raise ShapeInferenceError("Detection boxes must end in coordinate width 4")
                 if scores.rank < 2 or classes.rank < 2:
-                    raise ShapeInferenceError("Detection scores and classes must have batch and detection dimensions")
+                    raise ShapeInferenceError(
+                        "Detection scores and classes must have batch and detection dimensions"
+                    )
                 if any(
-                    isinstance(left, int)
-                    and isinstance(right, int)
-                    and left != right
+                    isinstance(left, int) and isinstance(right, int) and left != right
                     for left, right in (
                         (boxes.shape[0], scores.shape[0]),
                         (boxes.shape[0], classes.shape[0]),
@@ -1353,7 +1368,9 @@ def infer_shapes(graph: ModelGraph, catalog: NodeCatalog) -> list[ShapeSummary]:
                         (boxes.shape[1], classes.shape[1]),
                     )
                 ):
-                    raise ShapeInferenceError("Detection tensors must agree on batch and detection dimensions")
+                    raise ShapeInferenceError(
+                        "Detection tensors must agree on batch and detection dimensions"
+                    )
                 if scores.dtype not in {DataType.FLOAT16, DataType.FLOAT32, DataType.FLOAT64}:
                     raise ShapeInferenceError("Detection scores must use a floating-point dtype")
                 if classes.dtype not in {DataType.INT32, DataType.INT64}:
@@ -1383,8 +1400,7 @@ def infer_shapes(graph: ModelGraph, catalog: NodeCatalog) -> list[ShapeSummary]:
                 dtype=recurrent_source.dtype,
             )
             outputs = {
-                port.id: output if port.id == "output" else recurrent_state
-                for port in output_ports
+                port.id: output if port.id == "output" else recurrent_state for port in output_ports
             }
         else:
             outputs = output_overrides or {port.id: output for port in output_ports}

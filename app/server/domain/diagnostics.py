@@ -22,6 +22,7 @@ ModelTypeKind = Literal[
 ]
 InferenceConfidence = Literal["high", "medium", "low"]
 
+
 ###############################################################################
 class ValidationDiagnostic(BaseModel):
     code: str
@@ -34,6 +35,7 @@ class ValidationDiagnostic(BaseModel):
     keras_enabled: bool | None = None
     details: dict[str, object] = Field(default_factory=dict)
 
+
 ###############################################################################
 class OutputReference(BaseModel):
     node_id: str
@@ -42,11 +44,13 @@ class OutputReference(BaseModel):
     explicit: bool
     task_hint: str | None = None
 
+
 ###############################################################################
 class ModelTypeInference(BaseModel):
     kind: ModelTypeKind
     confidence: InferenceConfidence
     evidence: list[str] = Field(default_factory=list)
+
 
 ###############################################################################
 class ValidationResult(BaseModel):
@@ -54,13 +58,14 @@ class ValidationResult(BaseModel):
     diagnostics: list[ValidationDiagnostic]
     shape_summaries: list[ShapeSummary] = Field(default_factory=lambda: list[ShapeSummary]())
     total_parameters: int | None = None
-    effective_outputs: list[OutputReference] = Field(default_factory=lambda: list[OutputReference]())
+    effective_outputs: list[OutputReference] = Field(
+        default_factory=lambda: list[OutputReference]()
+    )
     output_mode: Literal["explicit", "inferred"] = "inferred"
     model_type: ModelTypeInference = Field(
-        default_factory=lambda: ModelTypeInference(
-            kind="generic", confidence="low", evidence=[]
-        )
+        default_factory=lambda: ModelTypeInference(kind="generic", confidence="low", evidence=[])
     )
+
 
 ###############################################################################
 class ConnectionValidationRequest(BaseModel):
@@ -69,10 +74,14 @@ class ConnectionValidationRequest(BaseModel):
     execution_backend: ExecutionBackend
     keras_enabled: bool = True
 
+
 ###############################################################################
 class ConnectionValidationResult(BaseModel):
     valid: bool
-    diagnostics: list[ValidationDiagnostic] = Field(default_factory=lambda: list[ValidationDiagnostic]())
+    diagnostics: list[ValidationDiagnostic] = Field(
+        default_factory=lambda: list[ValidationDiagnostic]()
+    )
+
 
 ###############################################################################
 class ValidationRequest(BaseModel):

@@ -38,6 +38,7 @@ from services.validation_service import ValidationService
 
 # Consolidated from test_export_artifacts.py
 
+
 ###############################################################################
 @pytest.fixture(scope="module")
 def export_controller(tmp_path_factory: pytest.TempPathFactory) -> Iterator[RuntimeController]:
@@ -53,6 +54,7 @@ def export_controller(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Runt
     controller.probe_statuses()
     yield controller
     controller.shutdown()
+
 
 ###############################################################################
 @pytest.mark.parametrize(
@@ -120,7 +122,9 @@ def test_export_artifact_matrix(
     assert result.artifact.verification.structural
     assert result.artifact.verification.reload
     assert result.artifact.verification.inference
-    assert result.artifact.compilation["native"]["pytorch"]["compilation"]["optimizer"]["id"] == "adam"
+    assert (
+        result.artifact.compilation["native"]["pytorch"]["compilation"]["optimizer"]["id"] == "adam"
+    )
 
     file_hashes = verify_published_artifact(
         destination,
@@ -147,6 +151,7 @@ def test_export_artifact_matrix(
             "verification": result.artifact.verification.model_dump(mode="json"),
         }
     )
+
 
 ###############################################################################
 def test_conversion_failure_preserves_published_artifact_and_cleans_job(
@@ -182,6 +187,7 @@ def test_conversion_failure_preserves_published_artifact_and_cleans_job(
     assert not list(tmp_path.glob(f".{destination.name}.*.tmp"))
     assert job_dirs and not job_dirs[0].exists()
     assert export_controller.list(active_only=True) == []
+
 
 ###############################################################################
 def test_atomic_publication_failure_preserves_prior_artifact_and_cleans_temp(
@@ -234,6 +240,7 @@ def test_atomic_publication_failure_preserves_prior_artifact_and_cleans_temp(
     assert job_dirs and not job_dirs[0].exists()
     assert export_controller.list(active_only=True) == []
 
+
 ###############################################################################
 def test_cancelled_export_preserves_published_artifact_and_cleans_worker(
     export_controller: RuntimeController,
@@ -283,9 +290,9 @@ def test_cancelled_export_preserves_published_artifact_and_cleans_worker(
     assert job_dirs and not job_dirs[0].exists()
     assert export_controller.list(active_only=True) == []
 
+
 ###############################################################################
 class _FinishedWorker:
-
     # -------------------------------------------------------------------------
     def __init__(self, *, returncode: int | None) -> None:
         self.pid: int | None = None
@@ -307,9 +314,7 @@ class _FinishedWorker:
 ###############################################################################
 def _start_failed_worker(job_dir: Path, *, job_dirs: list[Path]) -> _FinishedWorker:
     job_dirs.append(job_dir)
-    (job_dir / "worker.log").write_text(
-        "simulated exporter conversion failure", encoding="utf-8"
-    )
+    (job_dir / "worker.log").write_text("simulated exporter conversion failure", encoding="utf-8")
     (job_dir / "status.json").write_text(
         json.dumps(
             {
@@ -405,11 +410,10 @@ def _start_running_worker(
 
 
 ###############################################################################
-def _terminate_fake_worker(
-    _pid: int, *, force: bool, running_worker: _FinishedWorker
-) -> None:
+def _terminate_fake_worker(_pid: int, *, force: bool, running_worker: _FinishedWorker) -> None:
     assert not force
     running_worker.returncode = 20
+
 
 ###############################################################################
 def _export_request(
@@ -431,6 +435,7 @@ def _export_request(
             precision="float32",
         ),
     )
+
 
 ###############################################################################
 def verify_published_artifact(
@@ -478,14 +483,14 @@ def verify_published_artifact(
         digest = sha256_bytes(payload)
         assert len(payload) == declared.size_bytes
         assert digest == declared.sha256
-        file_hashes.append(
-            {"path": declared.path, "size_bytes": len(payload), "sha256": digest}
-        )
+        file_hashes.append({"path": declared.path, "size_bytes": len(payload), "sha256": digest})
     return file_hashes
+
 
 ###############################################################################
 def sha256_bytes(payload: bytes) -> str:
     return hashlib.sha256(payload).hexdigest()
+
 
 ###############################################################################
 def wait_for_workspace_removed(path: Path) -> None:
@@ -493,6 +498,7 @@ def wait_for_workspace_removed(path: Path) -> None:
     while path.exists() and time.monotonic() < deadline:
         time.sleep(0.05)
     assert not path.exists()
+
 
 ###############################################################################
 def record_matrix_evidence(record: dict[str, object]) -> None:
@@ -502,6 +508,7 @@ def record_matrix_evidence(record: dict[str, object]) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         with target.open("a", encoding="utf-8", newline="\n") as stream:
             stream.write(json.dumps(record, sort_keys=True) + "\n")
+
 
 ###############################################################################
 def worker_for(
@@ -526,6 +533,7 @@ def worker_for(
         precision="float32",
     )
 
+
 ###############################################################################
 def wait_for_job(controller: RuntimeController, job_id: str) -> JobResponse:
     deadline = time.monotonic() + 300
@@ -536,6 +544,7 @@ def wait_for_job(controller: RuntimeController, job_id: str) -> JobResponse:
         time.sleep(0.05)
     controller.stop(job_id)
     raise TimeoutError(f"Export job {job_id} timed out")
+
 
 ###############################################################################
 def extension_for(export_format: ExportFormat) -> str:
@@ -549,6 +558,7 @@ def extension_for(export_format: ExportFormat) -> str:
         ExportFormat.TENSORFLOW_CHECKPOINT: ".tf-checkpoint.zip",
         ExportFormat.FLAX_CHECKPOINT: ".flax-checkpoint.zip",
     }[export_format]
+
 
 ###############################################################################
 def dense_graph() -> ModelGraph:
@@ -594,7 +604,9 @@ def dense_graph() -> ModelGraph:
         ],
     )
 
+
 # Consolidated from test_pytorch_exporter.py
+
 
 ###############################################################################
 def node(
@@ -608,6 +620,7 @@ def node(
         position=Position(x=0, y=0),
         parameters=parameters or {},
     )
+
 
 ###############################################################################
 def edge(
@@ -623,6 +636,7 @@ def edge(
         target_node_id=target,
         target_port_id=target_port,
     )
+
 
 ###############################################################################
 def build_model(graph: ModelGraph) -> Any:
@@ -645,6 +659,7 @@ def build_model(graph: ModelGraph) -> Any:
     model = namespace["GeneratedModel"]()
     model.eval()
     return torch, model
+
 
 ###############################################################################
 def test_generated_pytorch_conv_pool_preserves_channels_last_contract() -> None:
@@ -689,6 +704,7 @@ def test_generated_pytorch_conv_pool_preserves_channels_last_contract() -> None:
     result = model(torch.randn(2, 7, 9, 3))
 
     assert tuple(result.shape) == (2, 2, 3, 4)
+
 
 ###############################################################################
 def test_generated_pytorch_lstm_derives_feature_width_from_inferred_shape() -> None:

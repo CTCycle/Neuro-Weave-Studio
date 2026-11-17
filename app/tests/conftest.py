@@ -42,6 +42,7 @@ def pytest_configure(config: pytest.Config) -> None:
                 f"pytest basetemp must be beneath the canonical cache root {cache_root} or {qa_root}"
             )
 
+
 ###############################################################################
 def _reset_jax_x64() -> None:
     jax_module = sys.modules.get("jax")
@@ -52,6 +53,7 @@ def _reset_jax_x64() -> None:
     if callable(updater):
         cast(Callable[[str, bool], object], updater)("jax_enable_x64", False)
 
+
 ###############################################################################
 @pytest.fixture(autouse=True)
 def reset_jax_precision_state() -> Iterator[None]:
@@ -60,6 +62,7 @@ def reset_jax_precision_state() -> Iterator[None]:
     _reset_jax_x64()
     yield
     _reset_jax_x64()
+
 
 ###############################################################################
 @pytest.fixture()
@@ -88,12 +91,15 @@ def _build_test_app(
         export_root=tmp_path / "exports",
         ml_job_root=tmp_path / "jobs",
         tensor_inspection_root=tmp_path / "inspections",
-        runtime_discovery_path=CACHE_ROOT / "pytest-database-settings" / f"{tmp_path.name}-{selected_database.stem}.json",
+        runtime_discovery_path=CACHE_ROOT
+        / "pytest-database-settings"
+        / f"{tmp_path.name}-{selected_database.stem}.json",
     )
     return create_app(
         database_config_path=selected_config,
         initial_settings=settings or default_settings,
     )
+
 
 ###############################################################################
 @pytest.fixture()

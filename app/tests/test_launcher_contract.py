@@ -11,11 +11,13 @@ def launcher_source() -> str:
     repository_root = Path(__file__).resolve().parents[2]
     return (repository_root / "setup_and_maintenance.ps1").read_text(encoding="utf-8")
 
+
 ###############################################################################
 def function_body(source: str, function_name: str, next_function: str) -> str:
     start = source.index(f"function {function_name} {{")
     end = source.index(f"function {next_function} {{", start)
     return source[start:end]
+
 
 ###############################################################################
 def test_launcher_serves_frontend_from_backend_and_supervises_until_stopped() -> None:
@@ -34,23 +36,39 @@ def test_launcher_serves_frontend_from_backend_and_supervises_until_stopped() ->
     assert "Detach-ManagedProcesses" not in launcher
     assert "UI_PORT" not in launch
 
+
 ###############################################################################
 def test_installation_orders_dependency_sync_database_initialization_and_build() -> None:
     launcher = launcher_source()
     install = function_body(launcher, "Invoke-Install", "Invoke-DatabaseInitialization")
     database = function_body(launcher, "Invoke-DatabaseInitialization", "Invoke-TestSuite")
 
-    assert install.index("Sync-Dependencies") < install.index("Invoke-DatabaseInitialization") < install.index("Invoke-FrontendBuild")
-    assert database.index("Test-DependenciesReady") < database.index("initialize_database.py") < database.index("& $venvPython $initializer")
+    assert (
+        install.index("Sync-Dependencies")
+        < install.index("Invoke-DatabaseInitialization")
+        < install.index("Invoke-FrontendBuild")
+    )
+    assert (
+        database.index("Test-DependenciesReady")
+        < database.index("initialize_database.py")
+        < database.index("& $venvPython $initializer")
+    )
+
 
 ###############################################################################
 def test_dependency_sync_uses_lockfile_and_propagates_backend_and_frontend_failures() -> None:
     launcher = launcher_source()
     sync = function_body(launcher, "Sync-Dependencies", "Invoke-FrontendBuild")
 
-    assert "if (Test-Path -LiteralPath (Join-Path $script:ServerDir 'uv.lock')) { $uvArguments += '--locked' }" in sync
-    assert sync.index("& $uv @uvArguments") < sync.index("Backend dependency synchronization failed")
+    assert (
+        "if (Test-Path -LiteralPath (Join-Path $script:ServerDir 'uv.lock')) { $uvArguments += '--locked' }"
+        in sync
+    )
+    assert sync.index("& $uv @uvArguments") < sync.index(
+        "Backend dependency synchronization failed"
+    )
     assert sync.index("& $npm ci") < sync.index("Frontend dependency installation failed")
+
 
 ###############################################################################
 def test_managed_process_shutdown_cleans_descendants_before_roots() -> None:
@@ -66,15 +84,19 @@ def test_managed_process_shutdown_cleans_descendants_before_roots() -> None:
     assert descendant_stop < root_stop
     assert "taskkill.exe /PID $rootProcessId /T /F" in shutdown
 
+
 ###############################################################################
 def test_launcher_rejects_invalid_ports_and_optional_backend_setup_can_reuse_state() -> None:
     launcher = launcher_source()
     port = function_body(launcher, "Get-ConfiguredInt", "Get-ListenerPids")
-    optional_setup = function_body(launcher, "Invoke-OptionalBackendSetup", "Test-DevelopmentDependenciesInstalled")
+    optional_setup = function_body(
+        launcher, "Invoke-OptionalBackendSetup", "Test-DevelopmentDependenciesInstalled"
+    )
 
     assert "valid TCP port between 1 and 65535" in port
     assert "Test-Path -LiteralPath $venvPython" in launcher
     assert "Backend setup is already complete; reused the recorded environment" in optional_setup
+
 
 ###############################################################################
 def test_launch_checks_ports_before_dependency_and_frontend_work() -> None:
@@ -85,6 +107,7 @@ def test_launch_checks_ports_before_dependency_and_frontend_work() -> None:
 
     assert launch.index("Invoke-LaunchPortGuardrail") < launch.index("Test-DependenciesReady")
     assert launch.index("Test-DependenciesReady") < launch.index("Ensure-FrontendBuildCurrent")
+
 
 ###############################################################################
 def test_batched_port_guardrail_deduplicates_pids_and_rechecks_after_termination() -> None:
@@ -97,18 +120,25 @@ def test_batched_port_guardrail_deduplicates_pids_and_rechecks_after_termination
     assert "netstat -ano" in snapshot
     assert "Select-Object -ExpandProperty ProcessId -Unique" in guardrail
     assert guardrail.index("Confirm-LauncherAction") < guardrail.index("Stop-Process")
-    assert guardrail.index("Stop-Process") < guardrail.rindex("Get-PortListenerRecords -Ports $ports")
+    assert guardrail.index("Stop-Process") < guardrail.rindex(
+        "Get-PortListenerRecords -Ports $ports"
+    )
     assert "remain occupied after approved termination" in guardrail
     assert "IsInputRedirected" in guardrail
     assert "No process was terminated" in guardrail
+
 
 ###############################################################################
 def test_environment_fast_path_and_lightweight_dependency_probe() -> None:
     launcher = launcher_source()
     environment = function_body(launcher, "Ensure-EnvironmentFile", "Import-DotEnv")
-    dependencies = function_body(launcher, "Test-DependenciesReady", "Get-ConfiguredEnvironmentValue")
+    dependencies = function_body(
+        launcher, "Test-DependenciesReady", "Get-ConfiguredEnvironmentValue"
+    )
 
-    assert environment.index("PSIsContainer") < environment.index("& $python $script:EnvironmentBootstrap")
+    assert environment.index("PSIsContainer") < environment.index(
+        "& $python $script:EnvironmentBootstrap"
+    )
     assert "import importlib.metadata as metadata" in dependencies
     assert "import fastapi" not in dependencies
     assert "import uvicorn" not in dependencies
@@ -121,6 +151,7 @@ def test_environment_fast_path_and_lightweight_dependency_probe() -> None:
     assert "& $venvPython -c $metadataProbe" not in dependencies
     assert "Test-FrontendDependencyCurrent" in dependencies
 
+
 ###############################################################################
 def test_backend_selection_rejects_noninteractive_input_without_null_method_error() -> None:
     launcher = launcher_source()
@@ -130,6 +161,7 @@ def test_backend_selection_rejects_noninteractive_input_without_null_method_erro
     assert "Backend configuration is required for non-interactive launch." in selection
     assert "$null -eq $rawSelection" in selection
     assert "$selection = (Read-Host" not in selection
+
 
 ###############################################################################
 def test_backend_probes_are_safe_for_windows_powershell_native_arguments() -> None:
@@ -153,6 +185,7 @@ def test_backend_probes_are_safe_for_windows_powershell_native_arguments() -> No
     assert "$ErrorActionPreference = $previousErrorActionPreference" in capability_probe
     assert "-IncludeExportTools:$includeExportTools -SkipFrontend" in management
 
+
 ###############################################################################
 def test_frontend_dependency_and_build_state_contracts_are_deterministic() -> None:
     launcher = launcher_source()
@@ -161,12 +194,22 @@ def test_frontend_dependency_and_build_state_contracts_are_deterministic() -> No
     build = function_body(launcher, "Invoke-FrontendBuild", "Invoke-FrontendRebuild")
     ensure = function_body(launcher, "Ensure-FrontendBuildCurrent", "Sync-Dependencies")
     atomic_writer = function_body(launcher, "Write-JsonFileAtomically", "Read-FrontendBuildState")
-    build_state_check = function_body(launcher, "Test-FrontendBuildCurrent", "Ensure-FrontendBuildCurrent")
+    build_state_check = function_body(
+        launcher, "Test-FrontendBuildCurrent", "Ensure-FrontendBuildCurrent"
+    )
     relative_path = function_body(launcher, "Get-RepositoryRelativePath", "Get-Sha256Text")
     sha256_file = function_body(launcher, "Get-Sha256File", "Get-FrontendFingerprintForFiles")
-    fingerprint = function_body(launcher, "Get-FrontendFingerprintForFiles", "Get-FrontendBuildFingerprint")
+    fingerprint = function_body(
+        launcher, "Get-FrontendFingerprintForFiles", "Get-FrontendBuildFingerprint"
+    )
 
-    for required_input in ("angular.json", "tsconfig.json", "tsconfig.app.json", "package.json", "package-lock.json"):
+    for required_input in (
+        "angular.json",
+        "tsconfig.json",
+        "tsconfig.app.json",
+        "package.json",
+        "package-lock.json",
+    ):
         assert required_input in inputs
     assert "Join-Path $script:ClientDir 'src'" in inputs
     assert "*.test.*" in inputs and "*.spec.*" in inputs
@@ -187,6 +230,7 @@ def test_frontend_dependency_and_build_state_contracts_are_deterministic() -> No
     assert "$stream.Dispose()" in sha256_file and "$sha256.Dispose()" in sha256_file
     assert "Get-FileHash" not in fingerprint
 
+
 ###############################################################################
 def test_launcher_keeps_explicit_build_ownership_and_never_reintroduces_always_rebuild() -> None:
     launcher = launcher_source()
@@ -196,6 +240,7 @@ def test_launcher_keeps_explicit_build_ownership_and_never_reintroduces_always_r
     assert "Invoke-FrontendBuild" in install
     assert "Invoke-FrontendBuild" in rebuild
     assert "ALWAYS_REBUILD" not in launcher
+
 
 ###############################################################################
 def test_launcher_routes_generated_data_to_the_canonical_cache_root() -> None:
@@ -217,18 +262,31 @@ def test_launcher_routes_generated_data_to_the_canonical_cache_root() -> None:
     assert "Ensure-PlaywrightBrowser" in test_suite
     assert "playwright install chromium" in launcher
 
+
 ###############################################################################
 def test_launcher_uses_configurable_repository_resource_root() -> None:
     launcher = launcher_source()
-    initialization = function_body(launcher, "Initialize-ResourcePaths", "Get-ConfiguredDatabasePath")
-    database_configuration = function_body(launcher, "Get-ConfiguredDatabasePath", "Get-UserDataTargets")
+    initialization = function_body(
+        launcher, "Initialize-ResourcePaths", "Get-ConfiguredDatabasePath"
+    )
+    database_configuration = function_body(
+        launcher, "Get-ConfiguredDatabasePath", "Get-UserDataTargets"
+    )
 
     assert "$script:ResourceDir = Join-Path $script:RepoRoot 'data'" in launcher
     assert "[string]$ResourcesDir = ''" in launcher
     assert "$env:NEURO_WEAVE_RESOURCES_DIR = $ResourcesDir" in launcher
-    assert "Resolve-ConfiguredPath -Name 'NEURO_WEAVE_RESOURCES_DIR' -Default 'data'" in initialization
-    assert "$script:BackendInstallState = Join-Path $script:UserDataRuntimeDir 'backend-installation.json'" in initialization
-    assert "$script:DatabaseConfigPath = Join-Path $script:ResourceDir 'database-config.json'" in initialization
+    assert (
+        "Resolve-ConfiguredPath -Name 'NEURO_WEAVE_RESOURCES_DIR' -Default 'data'" in initialization
+    )
+    assert (
+        "$script:BackendInstallState = Join-Path $script:UserDataRuntimeDir 'backend-installation.json'"
+        in initialization
+    )
+    assert (
+        "$script:DatabaseConfigPath = Join-Path $script:ResourceDir 'database-config.json'"
+        in initialization
+    )
     assert "ConvertFrom-Json" in database_configuration
     assert "database*.db" not in launcher
     assert "EnvironmentFile" in launcher
@@ -238,15 +296,22 @@ def test_launcher_uses_configurable_repository_resource_root() -> None:
     assert "NEURO_WEAVE_ML_JOB_ROOT" not in launcher
     assert "app" + "/resources" not in launcher
 
+
 ###############################################################################
 def test_launcher_cleanup_plans_exact_paths_and_preserves_standard_uninstall_data() -> None:
     launcher = launcher_source()
     repository_root = Path(__file__).resolve().parents[2]
-    cleanup_module = (repository_root / "app" / "scripts" / "launcher_cleanup.psm1").read_text(encoding="utf-8")
+    cleanup_module = (repository_root / "app" / "scripts" / "launcher_cleanup.psm1").read_text(
+        encoding="utf-8"
+    )
     paths = function_body(launcher, "Get-LauncherCleanupPaths", "Invoke-LauncherCleanupAction")
-    cleanup_action = function_body(launcher, "Invoke-LauncherCleanupAction", "Invoke-RemoveApplicationLogs")
+    cleanup_action = function_body(
+        launcher, "Invoke-LauncherCleanupAction", "Invoke-RemoveApplicationLogs"
+    )
     uninstall_start = launcher.index("function Invoke-UninstallApplication {")
-    uninstall = launcher[uninstall_start:launcher.index("# Non-interactive action dispatch", uninstall_start)]
+    uninstall = launcher[
+        uninstall_start : launcher.index("# Non-interactive action dispatch", uninstall_start)
+    ]
 
     assert "PlaywrightResults" in paths
     assert "ConfiguredLogFile" in paths
@@ -256,6 +321,7 @@ def test_launcher_cleanup_plans_exact_paths_and_preserves_standard_uninstall_dat
     assert "symbolic link or junction" in cleanup_module
     assert "settings/.env" not in uninstall
     assert "Remove-NwTargetSafely" in cleanup_module
+
 
 ###############################################################################
 def test_start_batch_uses_supported_host_and_menu_is_maintenance_only() -> None:
@@ -270,7 +336,9 @@ def test_start_batch_uses_supported_host_and_menu_is_maintenance_only() -> None:
     dispatch_start = launcher.index("# Non-interactive action dispatch")
     menu_start = launcher.index("function Wait-ForMenuReturn")
     assert "'Launch' { Invoke-Launch }" in launcher[dispatch_start:menu_start]
-    menu_loop_start = launcher.index("while ($true) {", launcher.index("function Show-LauncherMenu"))
+    menu_loop_start = launcher.index(
+        "while ($true) {", launcher.index("function Show-LauncherMenu")
+    )
     assert "'Launch' { Invoke-Launch }" not in launcher[menu_loop_start:]
 
     wrapper = (repository_root / "start_on_windows.bat").read_text(encoding="utf-8")

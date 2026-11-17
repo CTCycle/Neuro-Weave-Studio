@@ -42,6 +42,7 @@ from validation.compile_configuration import validate_model_configuration
 
 # Consolidated from test_compilation_capabilities.py
 
+
 ###############################################################################
 def _tensorflow_native(**payload: object) -> TensorFlowNativeConfiguration:
     return TensorFlowNativeConfiguration.model_validate(payload)
@@ -61,6 +62,7 @@ def _jax_native(**payload: object) -> JaxNativeConfiguration:
 def _approx(expected: object) -> object:
     approx = cast(Callable[..., object], pytest.approx)  # pyright: ignore[reportUnknownMemberType]
     return approx(expected)
+
 
 ###############################################################################
 def _native_graph() -> ModelGraph:
@@ -125,6 +127,7 @@ def _native_graph() -> ModelGraph:
         ),
     )
 
+
 ###############################################################################
 def test_metadata_exposes_one_capability_tree_with_explicit_runtime_reasons() -> None:
     statuses = {
@@ -160,6 +163,7 @@ def test_metadata_exposes_one_capability_tree_with_explicit_runtime_reasons() ->
         for item in capabilities.native[ExecutionBackend.PYTORCH].catalog.losses
     )
 
+
 ###############################################################################
 def test_native_configuration_round_trips_and_invalid_options_are_diagnostic() -> None:
     graph = _native_graph()
@@ -194,6 +198,7 @@ def test_native_configuration_round_trips_and_invalid_options_are_diagnostic() -
 
     assert [item.code for item in diagnostics] == ["invalid_native_compilation"]
 
+
 ###############################################################################
 def test_native_compilation_source_uses_each_backend_native_compiler() -> None:
     graph = _native_graph()
@@ -221,6 +226,7 @@ def test_native_compilation_source_uses_each_backend_native_compiler() -> None:
     assert "keras.Model" not in pytorch.code
     assert "keras.Model" not in jax.code
 
+
 ###############################################################################
 def test_native_tensorflow_optimizer_uses_normalized_plan_parameters() -> None:
     tensorflow = pytest.importorskip("tensorflow")
@@ -228,19 +234,22 @@ def test_native_tensorflow_optimizer_uses_normalized_plan_parameters() -> None:
         update={
             "model_configuration": ModelConfiguration(
                 native=NativeCompilationConfiguration(
-                tensorflow=_tensorflow_native(
-                        compilation=cast(dict[str, object], {
-                            "optimizer": {
-                                "id": "adamw",
-                                "parameters": {
-                                    "learning_rate": 0.007,
-                                    "weight_decay": 0.021,
-                                    "beta_1": 0.81,
-                                    "beta_2": 0.97,
-                                    "epsilon": 1e-6,
-                                },
-                            }
-                        }),
+                    tensorflow=_tensorflow_native(
+                        compilation=cast(
+                            dict[str, object],
+                            {
+                                "optimizer": {
+                                    "id": "adamw",
+                                    "parameters": {
+                                        "learning_rate": 0.007,
+                                        "weight_decay": 0.021,
+                                        "beta_1": 0.81,
+                                        "beta_2": 0.97,
+                                        "epsilon": 1e-6,
+                                    },
+                                }
+                            },
+                        ),
                         compiler={
                             "id": "tensorflow_function",
                             "parameters": {"jit_compile": False},
@@ -269,6 +278,7 @@ def test_native_tensorflow_optimizer_uses_normalized_plan_parameters() -> None:
     optimizer.apply_gradients([(gradient, parameter)])
     assert float(parameter.numpy()) != _approx(1.0)
     assert bool(tensorflow.math.is_finite(parameter))
+
 
 ###############################################################################
 @pytest.mark.parametrize(
@@ -363,13 +373,16 @@ def test_native_tensorflow_optimizer_catalog_variants_update(
         update={
             "model_configuration": ModelConfiguration(
                 native=NativeCompilationConfiguration(
-                tensorflow=_tensorflow_native(
-                        compilation=cast(dict[str, object], {
-                            "optimizer": {
-                                "id": optimizer_id,
-                                "parameters": parameters,
-                            }
-                        }),
+                    tensorflow=_tensorflow_native(
+                        compilation=cast(
+                            dict[str, object],
+                            {
+                                "optimizer": {
+                                    "id": optimizer_id,
+                                    "parameters": parameters,
+                                }
+                            },
+                        ),
                         compiler={
                             "id": "tensorflow_function",
                             "parameters": {"jit_compile": False},
@@ -401,6 +414,7 @@ def test_native_tensorflow_optimizer_catalog_variants_update(
     assert float(parameter.numpy()) != _approx(1.0)
     assert bool(tensorflow.math.is_finite(parameter))
 
+
 ###############################################################################
 def test_native_tensorflow_compilation_builds_raw_loss_and_metric_functions() -> None:
     tensorflow = pytest.importorskip("tensorflow")
@@ -409,31 +423,34 @@ def test_native_tensorflow_compilation_builds_raw_loss_and_metric_functions() ->
             "model_configuration": ModelConfiguration(
                 native=NativeCompilationConfiguration(
                     tensorflow=_tensorflow_native(
-                        compilation=cast(dict[str, object], {
-                            "optimizer": {"id": "adam", "parameters": {"learning_rate": 0.002}},
-                            "losses": {
-                                "__default__": {
-                                    "id": "huber",
-                                    "parameters": {"delta": 0.7},
-                                }
-                            },
-                            "metrics": {
-                                "__default__": [
-                                    {
-                                        "id": "precision",
-                                        "parameters": {
-                                            "threshold": 0.35,
-                                            "top_k": None,
-                                            "class_id": None,
+                        compilation=cast(
+                            dict[str, object],
+                            {
+                                "optimizer": {"id": "adam", "parameters": {"learning_rate": 0.002}},
+                                "losses": {
+                                    "__default__": {
+                                        "id": "huber",
+                                        "parameters": {"delta": 0.7},
+                                    }
+                                },
+                                "metrics": {
+                                    "__default__": [
+                                        {
+                                            "id": "precision",
+                                            "parameters": {
+                                                "threshold": 0.35,
+                                                "top_k": None,
+                                                "class_id": None,
+                                            },
                                         },
-                                    },
-                                    {
-                                        "id": "prediction_mean",
-                                        "parameters": {},
-                                    },
-                                ]
+                                        {
+                                            "id": "prediction_mean",
+                                            "parameters": {},
+                                        },
+                                    ]
+                                },
                             },
-                        }),
+                        ),
                         compiler={
                             "id": "tensorflow_function",
                             "parameters": {"jit_compile": False},
@@ -459,6 +476,7 @@ def test_native_tensorflow_compilation_builds_raw_loss_and_metric_functions() ->
     assert handle.compilation["losses"]["output"]["parameters"]["delta"] == _approx(0.7)
     assert handle.compilation["metrics"]["output"][0]["id"] == "precision"
 
+
 ###############################################################################
 def test_native_jax_optimizer_uses_optax_and_updates_finite_values() -> None:
     jax = pytest.importorskip("jax")
@@ -467,7 +485,7 @@ def test_native_jax_optimizer_uses_optax_and_updates_finite_values() -> None:
         update={
             "model_configuration": ModelConfiguration(
                 native=NativeCompilationConfiguration(
-                jax=_jax_native(
+                    jax=_jax_native(
                         compilation={
                             "optimizer": {
                                 "id": "adamw",
@@ -499,6 +517,7 @@ def test_native_jax_optimizer_uses_optax_and_updates_finite_values() -> None:
     updated = optax.apply_updates(parameter, updates)
     assert float(updated) != _approx(1.0)
     assert bool(jax.numpy.isfinite(updated))
+
 
 ###############################################################################
 @pytest.mark.parametrize(
@@ -574,7 +593,7 @@ def test_native_jax_optimizer_catalog_variants_update(
         update={
             "model_configuration": ModelConfiguration(
                 native=NativeCompilationConfiguration(
-                jax=_jax_native(
+                    jax=_jax_native(
                         compilation={
                             "optimizer": {
                                 "id": optimizer_id,
@@ -600,6 +619,7 @@ def test_native_jax_optimizer_catalog_variants_update(
     assert float(updated) != _approx(1.0)
     assert bool(jax.numpy.isfinite(updated))
 
+
 ###############################################################################
 def test_native_jax_compilation_builds_raw_loss_and_metric_functions() -> None:
     jax = pytest.importorskip("jax")
@@ -607,29 +627,32 @@ def test_native_jax_compilation_builds_raw_loss_and_metric_functions() -> None:
         update={
             "model_configuration": ModelConfiguration(
                 native=NativeCompilationConfiguration(
-                jax=_jax_native(
-                        compilation=cast(dict[str, object], {
-                            "optimizer": {"id": "adam", "parameters": {"learning_rate": 0.002}},
-                            "losses": {
-                                "__default__": {
-                                    "id": "huber",
-                                    "parameters": {"delta": 0.7},
-                                }
-                            },
-                            "metrics": {
-                                "__default__": [
-                                    {
-                                        "id": "precision",
-                                        "parameters": {
-                                            "threshold": 0.35,
-                                            "top_k": None,
-                                            "class_id": None,
+                    jax=_jax_native(
+                        compilation=cast(
+                            dict[str, object],
+                            {
+                                "optimizer": {"id": "adam", "parameters": {"learning_rate": 0.002}},
+                                "losses": {
+                                    "__default__": {
+                                        "id": "huber",
+                                        "parameters": {"delta": 0.7},
+                                    }
+                                },
+                                "metrics": {
+                                    "__default__": [
+                                        {
+                                            "id": "precision",
+                                            "parameters": {
+                                                "threshold": 0.35,
+                                                "top_k": None,
+                                                "class_id": None,
+                                            },
                                         },
-                                    },
-                                    {"id": "prediction_mean", "parameters": {}},
-                                ]
+                                        {"id": "prediction_mean", "parameters": {}},
+                                    ]
+                                },
                             },
-                        }),
+                        ),
                         compiler={"id": "jax_jit", "parameters": {"enabled": False}},
                     )
                 )
@@ -652,6 +675,7 @@ def test_native_jax_compilation_builds_raw_loss_and_metric_functions() -> None:
     assert handle.compilation["losses"]["output"]["parameters"]["delta"] == _approx(0.7)
     assert handle.compilation["metrics"]["output"][0]["id"] == "precision"
 
+
 ###############################################################################
 @pytest.mark.parametrize("backend", [ExecutionBackend.TENSORFLOW, ExecutionBackend.JAX])
 def test_native_compilation_verifier_runs_raw_optimizer_update(
@@ -662,15 +686,13 @@ def test_native_compilation_verifier_runs_raw_optimizer_update(
         update={
             "model_configuration": ModelConfiguration(
                 native=NativeCompilationConfiguration(
-                tensorflow=_tensorflow_native(
+                    tensorflow=_tensorflow_native(
                         compiler={
                             "id": "tensorflow_function",
                             "parameters": {"jit_compile": False},
                         }
                     ),
-                jax=_jax_native(
-                        compiler={"id": "jax_jit", "parameters": {"enabled": False}}
-                    ),
+                    jax=_jax_native(compiler={"id": "jax_jit", "parameters": {"enabled": False}}),
                 )
             )
         }
@@ -685,6 +707,7 @@ def test_native_compilation_verifier_runs_raw_optimizer_update(
     optimizer = cast(dict[str, object], optimizer)
     assert optimizer.get("instantiated") is True
     assert optimizer.get("updated") is True
+
 
 ###############################################################################
 @pytest.mark.parametrize("backend", [ExecutionBackend.TENSORFLOW, ExecutionBackend.JAX])
@@ -711,14 +734,14 @@ def test_native_crossentropy_parameters_execute_without_keras_fallback(
         update={
             "model_configuration": ModelConfiguration(
                 native=NativeCompilationConfiguration(
-                tensorflow=_tensorflow_native(
+                    tensorflow=_tensorflow_native(
                         compilation=compilation,
                         compiler={
                             "id": "tensorflow_function",
                             "parameters": {"jit_compile": False},
                         },
                     ),
-                jax=_jax_native(
+                    jax=_jax_native(
                         compilation=compilation,
                         compiler={"id": "jax_jit", "parameters": {"enabled": False}},
                     ),
@@ -750,6 +773,7 @@ def test_native_crossentropy_parameters_execute_without_keras_fallback(
     assert parameters["from_logits"] is True
     assert parameters["label_smoothing"] == _approx(0.1)
 
+
 ###############################################################################
 def test_compilation_rejects_a_native_parameter_without_falling_back_to_keras() -> None:
     graph = _native_graph().model_copy(deep=True)
@@ -763,18 +787,15 @@ def test_compilation_rejects_a_native_parameter_without_falling_back_to_keras() 
     assert result.valid is False
     assert result.code is None
     assert any(
-        item.code == "unsupported_parameter_value"
-        and item.parameter_id == "kernel_initializer"
+        item.code == "unsupported_parameter_value" and item.parameter_id == "kernel_initializer"
         for item in result.diagnostics
     )
+
 
 # Consolidated from test_pytorch_compilation_helpers.py
 
 
-
-
 pytest.importorskip("torch", reason="PyTorch backend is not installed")
-
 
 
 ###############################################################################
@@ -783,8 +804,11 @@ def _keras_configuration(**payload: object) -> KerasProfileConfiguration:
 
 
 ###############################################################################
-def _test_pytorch_compilation_helpers__pytorch_native(**payload: object) -> PyTorchNativeConfiguration:
+def _test_pytorch_compilation_helpers__pytorch_native(
+    **payload: object,
+) -> PyTorchNativeConfiguration:
     return PyTorchNativeConfiguration.model_validate(payload)
+
 
 ###############################################################################
 def _node(
@@ -797,6 +821,7 @@ def _node(
         parameters=parameters or {},
     )
 
+
 ###############################################################################
 def _edge(edge_id: str, source: str, target: str) -> EdgeInstance:
     return EdgeInstance(
@@ -806,6 +831,7 @@ def _edge(edge_id: str, source: str, target: str) -> EdgeInstance:
         target_node_id=target,
         target_port_id="input",
     )
+
 
 ###############################################################################
 def _workflow_graph(
@@ -910,6 +936,7 @@ def _workflow_graphs() -> dict[str, tuple[ModelGraph, tuple[int, ...], str]]:
         ),
     }
 
+
 ###############################################################################
 def _configured_graph(graph: ModelGraph, api: str, task: str) -> ModelGraph:
     if task == "regression":
@@ -953,6 +980,7 @@ def _configured_graph(graph: ModelGraph, api: str, task: str) -> ModelGraph:
         )
     return graph.model_copy(update={"model_configuration": configuration})
 
+
 ###############################################################################
 def _multi_output_graph() -> ModelGraph:
     return ModelGraph(
@@ -971,6 +999,7 @@ def _multi_output_graph() -> ModelGraph:
             _edge("right", "right_input", "right_head"),
         ],
     )
+
 
 ###############################################################################
 @pytest.mark.parametrize("workflow", list(_workflow_graphs()))
@@ -992,6 +1021,7 @@ def test_native_pytorch_workflows_verify_forward_and_compilation_helpers(workflo
     assert compilation["optimizer"] == {"id": "adamw", "instantiated": True}
     outputs = cast(list[dict[str, Any]], result["outputs"])
     assert [tuple(item["shape"]) for item in outputs] == [expected_shape]
+
 
 ###############################################################################
 @pytest.mark.parametrize("workflow", list(_workflow_graphs()))
@@ -1020,6 +1050,7 @@ def test_keras_pytorch_backend_workflows_compile_and_forward(workflow: str) -> N
     outputs = cast(list[dict[str, Any]], result["outputs"])
     assert [tuple(item["shape"]) for item in outputs] == [expected_shape]
 
+
 ###############################################################################
 def test_catalog_contains_complete_keras_and_native_pytorch_mappings() -> None:
     catalog = get_compilation_catalog()
@@ -1036,6 +1067,7 @@ def test_catalog_contains_complete_keras_and_native_pytorch_mappings() -> None:
         option.id for option in get_compilation_catalog().losses
     }
 
+
 ###############################################################################
 def test_native_configuration_rejects_incompatible_loss_metric_and_activation() -> None:
     graph, _, _ = _workflow_graphs()["binary_classification"]
@@ -1043,9 +1075,11 @@ def test_native_configuration_rejects_incompatible_loss_metric_and_activation() 
         update={
             "model_configuration": ModelConfiguration(
                 native=NativeCompilationConfiguration(
-                pytorch=_test_pytorch_compilation_helpers__pytorch_native(
+                    pytorch=_test_pytorch_compilation_helpers__pytorch_native(
                         compilation=CompilationPlan(
-                            losses={"__default__": CompilationObject(id="categorical_crossentropy")},
+                            losses={
+                                "__default__": CompilationObject(id="categorical_crossentropy")
+                            },
                             metrics={"__default__": [CompilationObject(id="mean_squared_error")]},
                         )
                     )
@@ -1073,6 +1107,7 @@ def test_native_configuration_rejects_incompatible_loss_metric_and_activation() 
         for item in validate_model_configuration(graph, ExecutionBackend.PYTORCH, False)
     )
 
+
 ###############################################################################
 def test_multi_output_configuration_resolves_all_selector_forms() -> None:
     graph = _multi_output_graph()
@@ -1080,9 +1115,11 @@ def test_multi_output_configuration_resolves_all_selector_forms() -> None:
         update={
             "model_configuration": ModelConfiguration(
                 native=NativeCompilationConfiguration(
-                pytorch=_test_pytorch_compilation_helpers__pytorch_native(
+                    pytorch=_test_pytorch_compilation_helpers__pytorch_native(
                         compilation=CompilationPlan(
-                            losses={"left_head:output": CompilationObject(id="binary_crossentropy")},
+                            losses={
+                                "left_head:output": CompilationObject(id="binary_crossentropy")
+                            },
                             metrics={"prediction": [CompilationObject(id="binary_accuracy")]},
                         )
                     )
@@ -1095,6 +1132,7 @@ def test_multi_output_configuration_resolves_all_selector_forms() -> None:
 
     assert diagnostics == []
 
+
 ###############################################################################
 def test_unknown_output_selector_reports_available_output_specific_selectors() -> None:
     graph = _multi_output_graph()
@@ -1102,7 +1140,7 @@ def test_unknown_output_selector_reports_available_output_specific_selectors() -
         update={
             "model_configuration": ModelConfiguration(
                 native=NativeCompilationConfiguration(
-                pytorch=_test_pytorch_compilation_helpers__pytorch_native(
+                    pytorch=_test_pytorch_compilation_helpers__pytorch_native(
                         compilation=CompilationPlan(
                             losses={"missing-output": CompilationObject(id="binary_crossentropy")},
                         )
@@ -1123,6 +1161,7 @@ def test_unknown_output_selector_reports_available_output_specific_selectors() -
     available_selectors = cast(list[str], diagnostic.details["available_selectors"])
     assert "left_head:output" in available_selectors
 
+
 ###############################################################################
 def test_unknown_classification_width_does_not_assume_multiclass_semantics() -> None:
     graph = ModelGraph(
@@ -1141,6 +1180,7 @@ def test_unknown_classification_width_does_not_assume_multiclass_semantics() -> 
         "invalid_multiclass_output_shape",
     } & {item.code for item in diagnostics}
 
+
 ###############################################################################
 def test_native_non_pytorch_validation_ignores_pytorch_loss_and_metric_settings() -> None:
     graph, _, _ = _workflow_graphs()["binary_classification"]
@@ -1149,7 +1189,7 @@ def test_native_non_pytorch_validation_ignores_pytorch_loss_and_metric_settings(
             "model_configuration": ModelConfiguration(
                 native=NativeCompilationConfiguration(
                     tensorflow=TensorFlowNativeConfiguration(),
-                pytorch=_test_pytorch_compilation_helpers__pytorch_native(
+                    pytorch=_test_pytorch_compilation_helpers__pytorch_native(
                         compilation=CompilationPlan(
                             optimizer=CompilationObject(id="not-an-optimizer"),
                             losses={"missing-output": CompilationObject(id="not-a-loss")},
@@ -1163,6 +1203,7 @@ def test_native_non_pytorch_validation_ignores_pytorch_loss_and_metric_settings(
 
     assert validate_model_configuration(graph, ExecutionBackend.TENSORFLOW, False) == []
 
+
 ###############################################################################
 def test_native_configured_graph_passes_full_static_validation() -> None:
     graph, _, task = _workflow_graphs()["multiclass_classification"]
@@ -1170,6 +1211,7 @@ def test_native_configured_graph_passes_full_static_validation() -> None:
     result = ValidationService(get_node_catalog()).validate(graph, ExecutionBackend.PYTORCH, False)
     assert result.valid
     assert result.shape_summaries
+
 
 ###############################################################################
 @pytest.mark.parametrize(
@@ -1222,7 +1264,7 @@ def test_native_optimizer_helpers_cover_catalog_variants(
         update={
             "model_configuration": ModelConfiguration(
                 native=NativeCompilationConfiguration(
-                pytorch=_test_pytorch_compilation_helpers__pytorch_native(
+                    pytorch=_test_pytorch_compilation_helpers__pytorch_native(
                         compilation=CompilationPlan(
                             optimizer=CompilationObject(id=optimizer, parameters=parameters),
                             losses={"__default__": CompilationObject(id="mean_squared_error")},
@@ -1243,6 +1285,7 @@ def test_native_optimizer_helpers_cover_catalog_variants(
     compilation = cast(dict[str, Any], result["compilation"])
     assert compilation["optimizer"] == {"id": optimizer, "instantiated": True}
     assert compilation["losses"]["output"]["id"] == "mean_squared_error"
+
 
 ###############################################################################
 @pytest.mark.parametrize(
@@ -1289,9 +1332,11 @@ def test_native_loss_helpers_cover_remaining_catalog_variants(
         update={
             "model_configuration": ModelConfiguration(
                 native=NativeCompilationConfiguration(
-                pytorch=_test_pytorch_compilation_helpers__pytorch_native(
+                    pytorch=_test_pytorch_compilation_helpers__pytorch_native(
                         compilation=CompilationPlan(
-                            losses={"__default__": CompilationObject(id=loss_id, parameters=parameters)}
+                            losses={
+                                "__default__": CompilationObject(id=loss_id, parameters=parameters)
+                            }
                         )
                     )
                 )
@@ -1308,6 +1353,7 @@ def test_native_loss_helpers_cover_remaining_catalog_variants(
     )
     compilation = cast(dict[str, Any], result["compilation"])
     assert compilation["losses"]["output"]["id"] == loss_id
+
 
 ###############################################################################
 @pytest.mark.parametrize(
@@ -1359,7 +1405,7 @@ def test_native_metric_helpers_cover_remaining_catalog_variants(
         update={
             "model_configuration": ModelConfiguration(
                 native=NativeCompilationConfiguration(
-                pytorch=_test_pytorch_compilation_helpers__pytorch_native(
+                    pytorch=_test_pytorch_compilation_helpers__pytorch_native(
                         compilation=CompilationPlan(
                             metrics={
                                 "__default__": [
@@ -1385,7 +1431,9 @@ def test_native_metric_helpers_cover_remaining_catalog_variants(
     assert isinstance(value, float)
     assert isfinite(value)
 
+
 # Consolidated from test_compiler.py
+
 
 ###############################################################################
 def test_compiler_generates_unique_keyword_safe_variable_names() -> None:

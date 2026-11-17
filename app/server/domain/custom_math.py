@@ -28,6 +28,7 @@ _OPERATOR_FUNCTIONS = {
     "softmax": "softmax",
 }
 
+
 ###############################################################################
 def _read_group(value: str, start: int) -> tuple[str, int]:
     if start >= len(value) or value[start] not in "{(":
@@ -44,6 +45,7 @@ def _read_group(value: str, start: int) -> tuple[str, int]:
             if depth == 0:
                 return value[start + 1 : index], index + 1
     raise CustomMathFormulaError("Formula contains an unclosed group")
+
 
 ###############################################################################
 def _replace_fractions(value: str) -> str:
@@ -62,6 +64,7 @@ def _replace_fractions(value: str) -> str:
         index = value.find(marker, index + len(replacement))
     return value
 
+
 ###############################################################################
 def _replace_grouped_command(value: str, command: str, function: str) -> str:
     marker = f"\\{command}"
@@ -75,6 +78,7 @@ def _replace_grouped_command(value: str, command: str, function: str) -> str:
         value = value[:index] + replacement + value[cursor:]
         index = value.find(marker, index + len(replacement))
     return value
+
 
 ###############################################################################
 def _replace_operatorname(value: str) -> str:
@@ -90,6 +94,7 @@ def _operatorname_replacement(match: re.Match[str]) -> str:
     except KeyError as exc:
         raise CustomMathFormulaError(f"Function '{match.group(1)}' is not supported") from exc
 
+
 ###############################################################################
 def _strip_equation_label(value: str) -> str:
     depth = 0
@@ -101,6 +106,7 @@ def _strip_equation_label(value: str) -> str:
         elif character == "=" and depth == 0:
             return value[index + 1 :].strip()
     return value
+
 
 ###############################################################################
 def _normalize_latex(formula: str) -> str:
@@ -120,6 +126,7 @@ def _normalize_latex(formula: str) -> str:
     value = re.sub(r"\bx\s*(?=\()", "x*", value)
     value = re.sub(r"\s+", " ", value).strip()
     return value
+
 
 ###############################################################################
 def parse_custom_math_formula(formula: str) -> str:

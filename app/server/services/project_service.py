@@ -34,7 +34,6 @@ from validation.output_resolution import input_nodes, is_effective_output, resol
 
 ###############################################################################
 class ProjectService:
-
     # -------------------------------------------------------------------------
     def __init__(
         self,

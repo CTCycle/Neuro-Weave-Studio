@@ -52,9 +52,9 @@ class DatasetRecord(Base):
         Index("ix_datasets_type", "dataset_type"),
     )
 
+
 ###############################################################################
 class DatasetRepository:
-
     # -------------------------------------------------------------------------
     def __init__(self, session: Session) -> None:
         self._session = session

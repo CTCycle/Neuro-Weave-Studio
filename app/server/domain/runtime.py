@@ -19,6 +19,7 @@ class RuntimeApi(StrEnum):
     KERAS = "keras"
     NATIVE = "native"
 
+
 ###############################################################################
 class RuntimeDiscoveryState(StrEnum):
     """Lifecycle state for optional framework capability discovery."""
@@ -29,6 +30,7 @@ class RuntimeDiscoveryState(StrEnum):
     UNAVAILABLE = "unavailable"
     FAILED = "failed"
 
+
 ###############################################################################
 class MemoryPolicyKind(StrEnum):
     DEFAULT = "default"
@@ -38,6 +40,7 @@ class MemoryPolicyKind(StrEnum):
     JAX_PREALLOCATE_FRACTION = "jax_preallocate_fraction"
     JAX_PLATFORM_ALLOCATOR = "jax_platform_allocator"
     PYTORCH_FRACTION = "pytorch_fraction"
+
 
 ###############################################################################
 class MemoryPolicy(BaseModel):
@@ -67,6 +70,7 @@ class MemoryPolicy(BaseModel):
             raise ValueError("fraction is only valid for a fraction memory policy")
         return self
 
+
 ###############################################################################
 class WorkerConfiguration(BaseModel):
     """Immutable process-start configuration shared by every ML operation."""
@@ -79,6 +83,7 @@ class WorkerConfiguration(BaseModel):
     memory_policy: MemoryPolicy = Field(default_factory=MemoryPolicy)
     precision: Literal["float32", "mixed_float16", "mixed_bfloat16"] = "float32"
 
+
 ###############################################################################
 class RuntimeDevice(BaseModel):
     device_id: str
@@ -89,7 +94,10 @@ class RuntimeDevice(BaseModel):
     accelerator: str
     available: bool = True
     total_memory_bytes: int | None = Field(default=None, ge=0)
-    supported_memory_policies: list[MemoryPolicyKind] = Field(default_factory=lambda: list[MemoryPolicyKind]())
+    supported_memory_policies: list[MemoryPolicyKind] = Field(
+        default_factory=lambda: list[MemoryPolicyKind]()
+    )
+
 
 ###############################################################################
 class RuntimeApiStatus(BaseModel):
@@ -100,11 +108,13 @@ class RuntimeApiStatus(BaseModel):
     source: Literal["snapshot", "live", "none"] = "none"
     checked_at: datetime | None = None
 
+
 ###############################################################################
 class RuntimeDiscoveryRequest(BaseModel):
     backend: ExecutionBackend
     api: RuntimeApi = RuntimeApi.KERAS
     force_refresh: bool = False
+
 
 ###############################################################################
 class RuntimeDiscoveryResponse(BaseModel):
@@ -116,6 +126,7 @@ class RuntimeDiscoveryResponse(BaseModel):
     source: Literal["snapshot", "live", "none"] = "none"
     checked_at: datetime | None = None
     message: str | None = None
+
 
 ###############################################################################
 class DeviceLeaseStatus(BaseModel):

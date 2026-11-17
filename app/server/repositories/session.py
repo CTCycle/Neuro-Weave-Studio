@@ -31,6 +31,7 @@ class RepositoryContext:
     def dispose(self) -> None:
         self.engine.dispose()
 
+
 ###############################################################################
 def create_repository_context(settings: DatabaseSettings) -> RepositoryContext:
     backend = initialize_database(settings)

@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 CompilerId = Literal["tensorflow_function", "pytorch_compile", "jax_jit"]
 
+
 ###############################################################################
 class CompilationObject(BaseModel):
     """A catalog-backed executable choice with normalized parameters."""
@@ -16,14 +17,13 @@ class CompilationObject(BaseModel):
     id: str = Field(min_length=1, max_length=160)
     parameters: dict[str, Any] = Field(default_factory=dict)
 
+
 ###############################################################################
 class CompilationPlan(BaseModel):
     """Shared compilation representation for Keras and native profiles."""
 
     optimizer: CompilationObject = Field(
-        default_factory=lambda: CompilationObject(
-            id="adam", parameters={"learning_rate": 0.001}
-        )
+        default_factory=lambda: CompilationObject(id="adam", parameters={"learning_rate": 0.001})
     )
     losses: dict[str, CompilationObject] = Field(default_factory=dict)
     metrics: dict[str, list[CompilationObject]] = Field(default_factory=dict)
@@ -32,6 +32,7 @@ class CompilationPlan(BaseModel):
     )
     default_regularizer: CompilationObject | None = None
     default_constraint: CompilationObject | None = None
+
 
 ###############################################################################
 class CompilerObject(BaseModel):

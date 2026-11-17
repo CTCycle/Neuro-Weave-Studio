@@ -33,6 +33,7 @@ from configurations.settings import Settings
 
 # Consolidated from test_environment_contract.py
 
+
 ###############################################################################
 def test_concurrent_first_start_creates_one_exact_environment_file(
     tmp_path: Path,
@@ -44,13 +45,13 @@ def test_concurrent_first_start_creates_one_exact_environment_file(
 
     with ThreadPoolExecutor(max_workers=8) as executor:
         futures = [
-            executor.submit(ensure_environment_file, environment_file, template)
-            for _ in range(8)
+            executor.submit(ensure_environment_file, environment_file, template) for _ in range(8)
         ]
         results = [future.result() for future in futures]
 
     assert results == [environment_file] * 8
     assert environment_file.read_bytes() == expected
+
 
 ###############################################################################
 def test_existing_environment_file_is_never_overwritten(tmp_path: Path) -> None:
@@ -67,6 +68,7 @@ def test_existing_environment_file_is_never_overwritten(tmp_path: Path) -> None:
 
     assert environment_file.read_bytes() == original
 
+
 ###############################################################################
 def test_environment_template_contains_deployment_settings_not_database_settings() -> None:
     template = ENV_EXAMPLE_FILE.read_text(encoding="utf-8")
@@ -76,7 +78,9 @@ def test_environment_template_contains_deployment_settings_not_database_settings
     assert "NEURO_WEAVE_CORS_ORIGINS=" in template
     assert "NEURO_WEAVE_LOG_LEVEL" not in template
 
+
 # Consolidated from test_cache_contract.py
+
 
 ###############################################################################
 def test_repository_cache_paths_share_one_canonical_root() -> None:
@@ -85,6 +89,7 @@ def test_repository_cache_paths_share_one_canonical_root() -> None:
     assert Path(sys.pycache_prefix).resolve() == PYTHON_BYTECODE_CACHE_ROOT.resolve()
     assert FRONTEND_DIST_ROOT.parent == CACHE_ROOT
     assert RUNTIME_DISCOVERY_CACHE_PATH.parent == CACHE_ROOT
+
 
 ###############################################################################
 def test_resource_root_defaults_to_repository_data() -> None:
@@ -95,12 +100,15 @@ def test_resource_root_defaults_to_repository_data() -> None:
     assert expected / "database.db" == DATABASE_PATH
     assert expected / "runtime" == RUNTIME_ROOT
 
+
 ###############################################################################
 def test_resource_root_accepts_repository_relative_and_absolute_paths(tmp_path: Path) -> None:
     assert resolve_resource_root("alternate-resources") == REPOSITORY_ROOT / "alternate-resources"
-    assert resolve_resource_root(str(tmp_path / "external-resources")) == (
-        tmp_path / "external-resources"
-    ).resolve()
+    assert (
+        resolve_resource_root(str(tmp_path / "external-resources"))
+        == (tmp_path / "external-resources").resolve()
+    )
+
 
 ###############################################################################
 def test_resource_root_override_uses_inherited_environment(
@@ -111,11 +119,13 @@ def test_resource_root_override_uses_inherited_environment(
 
     assert resolve_resource_root() == override.resolve()
 
+
 ###############################################################################
 def test_runtime_discovery_defaults_to_the_canonical_cache_root() -> None:
     settings = Settings()
 
     assert settings.runtime_discovery_path == RUNTIME_DISCOVERY_CACHE_PATH.resolve()
+
 
 ###############################################################################
 def test_runtime_discovery_cannot_be_redirected_to_persistent_application_data() -> None:
@@ -124,13 +134,14 @@ def test_runtime_discovery_cannot_be_redirected_to_persistent_application_data()
     with pytest.raises(ValidationError, match="canonical cache root"):
         Settings(runtime_discovery_path=persistent_path)
 
+
 # Consolidated from test_runtime_configuration.py
+
 
 def test_process_environment_overrides_values_from_env_file(tmp_path: Path) -> None:
     environment_file = tmp_path / ".env"
     environment_file.write_text(
-        "NEURO_WEAVE_API_BASE_URL=/from-file\n"
-        "NEURO_WEAVE_CORS_ORIGINS=https://file.example\n",
+        "NEURO_WEAVE_API_BASE_URL=/from-file\nNEURO_WEAVE_CORS_ORIGINS=https://file.example\n",
         encoding="utf-8",
     )
 

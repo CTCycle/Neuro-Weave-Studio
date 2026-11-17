@@ -40,8 +40,12 @@ def test_snapshot_lookup_handles_large_project_catalog() -> None:
                     ProjectRecord(id=str(obsolete), name="Obsolete"),
                     ProjectRevisionRecord(project_id=str(current), revision=1),
                     ProjectRevisionRecord(project_id=str(obsolete), revision=1),
-                    GeneratedCodeSnapshotRecord(project_id=str(current), revision=1, source_code="code"),
-                    GeneratedCodeSnapshotRecord(project_id=str(obsolete), revision=1, source_code="old code"),
+                    GeneratedCodeSnapshotRecord(
+                        project_id=str(current), revision=1, source_code="code"
+                    ),
+                    GeneratedCodeSnapshotRecord(
+                        project_id=str(obsolete), revision=1, source_code="old code"
+                    ),
                 ]
             )
             session.flush()
@@ -56,9 +60,7 @@ def test_snapshot_lookup_handles_large_project_catalog() -> None:
 ###############################################################################
 @pytest.mark.parametrize("backend", ["keras", "tensorflow", "pytorch", "jax"])
 def test_registered_universal_adapters_cover_all_editable_parameters(backend: str) -> None:
-    registry_for_backend(backend).validate_catalog(
-        get_node_catalog(), adapter_ids=MANAGED_ADAPTERS
-    )
+    registry_for_backend(backend).validate_catalog(get_node_catalog(), adapter_ids=MANAGED_ADAPTERS)
 
 
 ###############################################################################
@@ -148,7 +150,9 @@ def test_catalog_adapter_audit_keeps_mapping_counts_separate_from_execution_proo
     )
     assert report["native_to_keras_fallbacks"] == []
 
+
 # Consolidated from test_node_catalog_audit.py
+
 
 ###############################################################################
 def test_catalog_contract_is_unique_and_round_trips() -> None:
@@ -158,10 +162,9 @@ def test_catalog_contract_is_unique_and_round_trips() -> None:
     for manifest in catalog.manifests:
         assert len({port.id for port in manifest.inputs}) == len(manifest.inputs)
         assert len({port.id for port in manifest.outputs}) == len(manifest.outputs)
-        assert len({parameter.id for parameter in manifest.parameters}) == len(
-            manifest.parameters
-        )
+        assert len({parameter.id for parameter in manifest.parameters}) == len(manifest.parameters)
         assert manifest.__class__.model_validate(manifest.model_dump()) == manifest
+
 
 ###############################################################################
 def test_declarative_parameter_groups_expand_and_reject_group_collisions() -> None:
@@ -184,6 +187,7 @@ def test_declarative_parameter_groups_expand_and_reject_group_collisions() -> No
             },
         )
 
+
 ###############################################################################
 def test_supported_keras_mappings_are_explicit_and_non_legacy() -> None:
     catalog = get_node_catalog()
@@ -194,6 +198,7 @@ def test_supported_keras_mappings_are_explicit_and_non_legacy() -> None:
             continue
         assert mapping.symbol or mapping.adapter
         assert "legacy" not in (mapping.adapter or "").lower()
+
 
 ###############################################################################
 def test_keras_layer_surface_matches_current_constructor_contract() -> None:
@@ -299,6 +304,7 @@ def test_keras_layer_surface_matches_current_constructor_contract() -> None:
     )
     assert padding.default == "valid"
 
+
 ###############################################################################
 def test_every_supported_keras_node_has_a_source_adapter() -> None:
     catalog = get_node_catalog()
@@ -319,7 +325,9 @@ def test_every_supported_keras_node_has_a_source_adapter() -> None:
             position=Position(x=240, y=0),
             parameters=parameters,
         )
-        input_count = 2 if manifest.inputs and manifest.inputs[0].accepts_multiple else len(manifest.inputs)
+        input_count = (
+            2 if manifest.inputs and manifest.inputs[0].accepts_multiple else len(manifest.inputs)
+        )
         input_nodes = [
             NodeInstance(
                 id=f"input_{index + 1}",
@@ -359,6 +367,7 @@ def test_every_supported_keras_node_has_a_source_adapter() -> None:
         source = exporter.generate(graph, ir, catalog)
         assert "No Keras adapter registered" not in source
 
+
 ###############################################################################
 def test_native_shape_layer_mappings_are_declarative() -> None:
     catalog = get_node_catalog()
@@ -366,7 +375,11 @@ def test_native_shape_layer_mappings_are_declarative() -> None:
         "layer.reshape": {"tensorflow": "reshape", "pytorch": "reshape", "jax": "reshape"},
         "layer.permute": {"tensorflow": "permute", "pytorch": "permute", "jax": "permute"},
         "layer.repeat": {"tensorflow": "repeat", "pytorch": "repeat", "jax": "repeat"},
-        "layer.group_norm": {"tensorflow": "group_norm", "pytorch": "group_norm", "jax": "group_norm"},
+        "layer.group_norm": {
+            "tensorflow": "group_norm",
+            "pytorch": "group_norm",
+            "jax": "group_norm",
+        },
         "layer.prelu": {"tensorflow": "prelu", "pytorch": "prelu", "jax": "prelu"},
         "layer.rms_norm": {"tensorflow": "rms_norm", "pytorch": "rms_norm", "jax": "rms_norm"},
         "layer.unit_norm": {"tensorflow": "unit_norm", "pytorch": "unit_norm", "jax": "unit_norm"},
@@ -376,27 +389,79 @@ def test_native_shape_layer_mappings_are_declarative() -> None:
         "conv.average_pool1d": {"tensorflow": "pool_nd", "pytorch": "pool_nd", "jax": "pool_nd"},
         "conv.average_pool2d": {"tensorflow": "pool_nd", "pytorch": "pool_nd", "jax": "pool_nd"},
         "conv.average_pool3d": {"tensorflow": "pool_nd", "pytorch": "pool_nd", "jax": "pool_nd"},
-        "conv.global_pool1d": {"tensorflow": "global_pool_nd", "pytorch": "global_pool_nd", "jax": "global_pool_nd"},
-        "conv.global_pool2d": {"tensorflow": "global_pool_nd", "pytorch": "global_pool_nd", "jax": "global_pool_nd"},
-        "conv.global_pool3d": {"tensorflow": "global_pool_nd", "pytorch": "global_pool_nd", "jax": "global_pool_nd"},
-        "conv.upsampling": {"tensorflow": "upsampling", "pytorch": "upsampling", "jax": "upsampling"},
+        "conv.global_pool1d": {
+            "tensorflow": "global_pool_nd",
+            "pytorch": "global_pool_nd",
+            "jax": "global_pool_nd",
+        },
+        "conv.global_pool2d": {
+            "tensorflow": "global_pool_nd",
+            "pytorch": "global_pool_nd",
+            "jax": "global_pool_nd",
+        },
+        "conv.global_pool3d": {
+            "tensorflow": "global_pool_nd",
+            "pytorch": "global_pool_nd",
+            "jax": "global_pool_nd",
+        },
+        "conv.upsampling": {
+            "tensorflow": "upsampling",
+            "pytorch": "upsampling",
+            "jax": "upsampling",
+        },
         "conv.padding": {"tensorflow": "padding", "pytorch": "padding", "jax": "padding"},
         "conv.cropping": {"tensorflow": "cropping", "pytorch": "cropping", "jax": "cropping"},
         "conv.conv3d": {"tensorflow": "conv3d", "pytorch": "conv3d", "jax": "conv3d"},
         "conv.depthwise": {"tensorflow": "depthwise", "pytorch": "depthwise", "jax": "depthwise"},
         "conv.separable": {"tensorflow": "separable", "pytorch": "separable", "jax": "separable"},
-        "conv.transposed": {"tensorflow": "transposed", "pytorch": "transposed", "jax": "transposed"},
-        "recurrent.simple_rnn": {"tensorflow": "simple_rnn", "pytorch": "simple_rnn", "jax": "simple_rnn"},
-        "recurrent.bidirectional": {"tensorflow": "bidirectional", "pytorch": "bidirectional", "jax": "bidirectional"},
+        "conv.transposed": {
+            "tensorflow": "transposed",
+            "pytorch": "transposed",
+            "jax": "transposed",
+        },
+        "recurrent.simple_rnn": {
+            "tensorflow": "simple_rnn",
+            "pytorch": "simple_rnn",
+            "jax": "simple_rnn",
+        },
+        "recurrent.bidirectional": {
+            "tensorflow": "bidirectional",
+            "pytorch": "bidirectional",
+            "jax": "bidirectional",
+        },
         "recurrent.stack": {"tensorflow": "stack", "pytorch": "stack", "jax": "stack"},
         "attention.self": {"tensorflow": "attention", "pytorch": "attention", "jax": "attention"},
         "attention.cross": {"tensorflow": "attention", "pytorch": "attention", "jax": "attention"},
-        "attention.multi_head": {"tensorflow": "attention", "pytorch": "attention", "jax": "attention"},
-        "transformer.encoder_block": {"tensorflow": "transformer_block", "pytorch": "transformer_block", "jax": "transformer_block"},
-        "transformer.decoder_block": {"tensorflow": "transformer_block", "pytorch": "transformer_block", "jax": "transformer_block"},
-        "transformer.stack": {"tensorflow": "transformer_block", "pytorch": "transformer_block", "jax": "transformer_block"},
-        "transformer.positional_encoding": {"tensorflow": "positional_encoding", "pytorch": "positional_encoding", "jax": "positional_encoding"},
-        "transformer.residual": {"tensorflow": "residual", "pytorch": "residual", "jax": "residual"},
+        "attention.multi_head": {
+            "tensorflow": "attention",
+            "pytorch": "attention",
+            "jax": "attention",
+        },
+        "transformer.encoder_block": {
+            "tensorflow": "transformer_block",
+            "pytorch": "transformer_block",
+            "jax": "transformer_block",
+        },
+        "transformer.decoder_block": {
+            "tensorflow": "transformer_block",
+            "pytorch": "transformer_block",
+            "jax": "transformer_block",
+        },
+        "transformer.stack": {
+            "tensorflow": "transformer_block",
+            "pytorch": "transformer_block",
+            "jax": "transformer_block",
+        },
+        "transformer.positional_encoding": {
+            "tensorflow": "positional_encoding",
+            "pytorch": "positional_encoding",
+            "jax": "positional_encoding",
+        },
+        "transformer.residual": {
+            "tensorflow": "residual",
+            "pytorch": "residual",
+            "jax": "residual",
+        },
     }
 
     for node_id, adapters in expected.items():
@@ -408,7 +473,9 @@ def test_native_shape_layer_mappings_are_declarative() -> None:
             assert mapping.symbol
             assert registry_for_backend(backend).has(adapter)
 
+
 # Consolidated from test_parameter_surface_parity.py
+
 
 ###############################################################################
 def _resource_node_ids() -> set[str]:
@@ -495,8 +562,7 @@ def test_pytorch_adapter_mappings_are_catalog_declarative() -> None:
     }
 
     assert {
-        node_id: catalog.get(node_id).implementations["pytorch"].adapter
-        for node_id in expected
+        node_id: catalog.get(node_id).implementations["pytorch"].adapter for node_id in expected
     } == expected
 
 

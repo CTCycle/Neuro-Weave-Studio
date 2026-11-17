@@ -35,9 +35,9 @@ from validation.parameter_values import (
 class CustomNodeDefinitionConflictError(ValueError):
     pass
 
+
 ###############################################################################
 class CustomNodeService:
-
     # -------------------------------------------------------------------------
     def __init__(
         self,
@@ -205,8 +205,7 @@ class CustomNodeService:
                 else materialized_outputs(manifest, parameters)
             )
             if not any(
-                port.id == binding.port_id
-                and condition_matches(port.enabled_when, parameters)
+                port.id == binding.port_id and condition_matches(port.enabled_when, parameters)
                 for port in ports
             ):
                 raise ValueError(
@@ -218,7 +217,9 @@ class CustomNodeService:
     # -------------------------------------------------------------------------
     def _assert_not_builtin_name(self, display_name: str) -> None:
         normalized = _normalized_name(display_name)
-        if any(_normalized_name(item.display_name) == normalized for item in self._catalog.manifests):
+        if any(
+            _normalized_name(item.display_name) == normalized for item in self._catalog.manifests
+        ):
             raise CustomNodeDefinitionConflictError(
                 f"A built-in node named '{display_name}' already exists"
             )
@@ -258,6 +259,7 @@ class CustomNodeService:
                 "updated_at": record.updated_at,
             }
         )
+
 
 ###############################################################################
 def _normalized_name(value: str) -> str:

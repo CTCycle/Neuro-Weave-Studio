@@ -20,6 +20,7 @@ TargetContract = Literal[
     "probability_distribution_same_shape",
 ]
 
+
 ###############################################################################
 class CompilationImplementation(BaseModel):
     supported: bool = False
@@ -27,6 +28,7 @@ class CompilationImplementation(BaseModel):
     adapter: str | None = None
     parameter_mapping: dict[str, str] = Field(default_factory=dict)
     notes: str | None = None
+
 
 ###############################################################################
 class CompilationOption(BaseModel):
@@ -46,6 +48,7 @@ class CompilationOption(BaseModel):
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
+
 ###############################################################################
 class CompilationCatalog(BaseModel):
     optimizers: list[CompilationOption] = Field(default_factory=list)  # pyright: ignore[reportUnknownVariableType]
@@ -55,6 +58,7 @@ class CompilationCatalog(BaseModel):
     regularizers: list[str] = Field(default_factory=list)
     constraints: list[str] = Field(default_factory=list)
 
+
 ###############################################################################
 class CompilationCatalogProvider(Protocol):
     """Boundary for the future user-editable compilation catalog."""
@@ -62,9 +66,9 @@ class CompilationCatalogProvider(Protocol):
     # -------------------------------------------------------------------------
     def get(self) -> CompilationCatalog: ...
 
+
 ###############################################################################
 class StaticCompilationCatalogProvider:
-
     # -------------------------------------------------------------------------
     def __init__(self) -> None:
         self._catalog: CompilationCatalog | None = None
@@ -74,6 +78,7 @@ class StaticCompilationCatalogProvider:
         if self._catalog is None:
             self._catalog = _build_compilation_catalog()
         return self._catalog
+
 
 ###############################################################################
 def _number(
@@ -99,6 +104,7 @@ def _number(
         constraints=constraints,
     )
 
+
 ###############################################################################
 def _boolean(
     identifier: str,
@@ -113,6 +119,7 @@ def _boolean(
         default=default,
         description=description,
     )
+
 
 ###############################################################################
 def _integer(
@@ -140,6 +147,7 @@ def _integer(
         constraints=constraints,
     )
 
+
 ###############################################################################
 def _enum(
     identifier: str,
@@ -157,6 +165,7 @@ def _enum(
         description=description,
     )
 
+
 ###############################################################################
 def _number_list(
     identifier: str,
@@ -172,6 +181,7 @@ def _number_list(
         description=description,
         value_schema=ParameterValueSchema(type="number"),
     )
+
 
 ###############################################################################
 def _optimizer(
@@ -199,16 +209,19 @@ def _optimizer(
         "nadam": "Nadam",
     }
     keras_symbol = keras_symbol or symbols[identifier]
-    pytorch_symbol = pytorch_symbol or {
-        "adam": "Adam",
-        "adamw": "AdamW",
-        "sgd": "SGD",
-        "rmsprop": "RMSprop",
-        "adagrad": "Adagrad",
-        "adadelta": "Adadelta",
-        "adamax": "Adamax",
-        "nadam": "NAdam",
-    }[identifier]
+    pytorch_symbol = (
+        pytorch_symbol
+        or {
+            "adam": "Adam",
+            "adamw": "AdamW",
+            "sgd": "SGD",
+            "rmsprop": "RMSprop",
+            "adagrad": "Adagrad",
+            "adadelta": "Adadelta",
+            "adamax": "Adamax",
+            "nadam": "NAdam",
+        }[identifier]
+    )
     tensorflow_symbol = tensorflow_symbol or keras_symbol
     implementations = {
         "keras": CompilationImplementation(supported=True, symbol=keras_symbol),
@@ -237,6 +250,7 @@ def _optimizer(
         supported_tasks=["regression", "binary_classification", "multiclass_classification"],
         implementations=implementations,
     )
+
 
 ###############################################################################
 def _mapped_option(
@@ -284,6 +298,7 @@ def _mapped_option(
         can_delete=False,
     )
 
+
 ###############################################################################
 def _build_compilation_catalog() -> CompilationCatalog:
     return CompilationCatalog(
@@ -300,7 +315,13 @@ def _build_compilation_catalog() -> CompilationCatalog:
                         "Step size for each update.",
                         minimum=0.0,
                     ),
-                    _number("weight_decay", "Weight decay", 0.0, "L2 weight decay coefficient.", minimum=0.0),
+                    _number(
+                        "weight_decay",
+                        "Weight decay",
+                        0.0,
+                        "L2 weight decay coefficient.",
+                        minimum=0.0,
+                    ),
                     _number(
                         "beta_1",
                         "Beta 1",
@@ -408,7 +429,13 @@ def _build_compilation_catalog() -> CompilationCatalog:
                         maximum=1.0,
                     ),
                     _boolean("nesterov", "Nesterov", False, "Use Nesterov momentum."),
-                    _number("weight_decay", "Weight decay", 0.0, "L2 weight decay coefficient.", minimum=0.0),
+                    _number(
+                        "weight_decay",
+                        "Weight decay",
+                        0.0,
+                        "L2 weight decay coefficient.",
+                        minimum=0.0,
+                    ),
                 ],
                 pytorch_parameter_mapping={
                     "learning_rate": "lr",
@@ -456,7 +483,13 @@ def _build_compilation_catalog() -> CompilationCatalog:
                         False,
                         "Normalize gradients using their centered variance.",
                     ),
-                    _number("weight_decay", "Weight decay", 0.0, "L2 weight decay coefficient.", minimum=0.0),
+                    _number(
+                        "weight_decay",
+                        "Weight decay",
+                        0.0,
+                        "L2 weight decay coefficient.",
+                        minimum=0.0,
+                    ),
                 ],
                 pytorch_parameter_mapping={
                     "learning_rate": "lr",
@@ -478,7 +511,13 @@ def _build_compilation_catalog() -> CompilationCatalog:
                 "Adagrad",
                 "Adaptive optimizer with per-parameter learning rates.",
                 [
-                    _number("learning_rate", "Learning rate", 0.001, "Step size for each update.", minimum=0.0),
+                    _number(
+                        "learning_rate",
+                        "Learning rate",
+                        0.001,
+                        "Step size for each update.",
+                        minimum=0.0,
+                    ),
                     _number(
                         "initial_accumulator_value",
                         "Initial accumulator value",
@@ -487,7 +526,13 @@ def _build_compilation_catalog() -> CompilationCatalog:
                         minimum=0.0,
                     ),
                     _number("epsilon", "Epsilon", 1e-7, "Numerical stability term.", minimum=0.0),
-                    _number("weight_decay", "Weight decay", 0.0, "L2 weight decay coefficient.", minimum=0.0),
+                    _number(
+                        "weight_decay",
+                        "Weight decay",
+                        0.0,
+                        "L2 weight decay coefficient.",
+                        minimum=0.0,
+                    ),
                 ],
                 pytorch_parameter_mapping={
                     "learning_rate": "lr",
@@ -505,10 +550,29 @@ def _build_compilation_catalog() -> CompilationCatalog:
                 "Adadelta",
                 "Adaptive optimizer with a moving window of updates.",
                 [
-                    _number("learning_rate", "Learning rate", 0.001, "Step size for each update.", minimum=0.0),
-                    _number("rho", "Rho", 0.95, "Discount factor for the moving average.", minimum=0.0, maximum=1.0),
+                    _number(
+                        "learning_rate",
+                        "Learning rate",
+                        0.001,
+                        "Step size for each update.",
+                        minimum=0.0,
+                    ),
+                    _number(
+                        "rho",
+                        "Rho",
+                        0.95,
+                        "Discount factor for the moving average.",
+                        minimum=0.0,
+                        maximum=1.0,
+                    ),
                     _number("epsilon", "Epsilon", 1e-7, "Numerical stability term.", minimum=0.0),
-                    _number("weight_decay", "Weight decay", 0.0, "L2 weight decay coefficient.", minimum=0.0),
+                    _number(
+                        "weight_decay",
+                        "Weight decay",
+                        0.0,
+                        "L2 weight decay coefficient.",
+                        minimum=0.0,
+                    ),
                 ],
                 pytorch_parameter_mapping={
                     "learning_rate": "lr",
@@ -527,11 +591,37 @@ def _build_compilation_catalog() -> CompilationCatalog:
                 "Adamax",
                 "Adam variant using the infinity norm.",
                 [
-                    _number("learning_rate", "Learning rate", 0.001, "Step size for each update.", minimum=0.0),
-                    _number("beta_1", "Beta 1", 0.9, "Exponential decay for the first moment.", minimum=0.0, maximum=1.0),
-                    _number("beta_2", "Beta 2", 0.999, "Exponential decay for the infinity norm.", minimum=0.0, maximum=1.0),
+                    _number(
+                        "learning_rate",
+                        "Learning rate",
+                        0.001,
+                        "Step size for each update.",
+                        minimum=0.0,
+                    ),
+                    _number(
+                        "beta_1",
+                        "Beta 1",
+                        0.9,
+                        "Exponential decay for the first moment.",
+                        minimum=0.0,
+                        maximum=1.0,
+                    ),
+                    _number(
+                        "beta_2",
+                        "Beta 2",
+                        0.999,
+                        "Exponential decay for the infinity norm.",
+                        minimum=0.0,
+                        maximum=1.0,
+                    ),
                     _number("epsilon", "Epsilon", 1e-7, "Numerical stability term.", minimum=0.0),
-                    _number("weight_decay", "Weight decay", 0.0, "L2 weight decay coefficient.", minimum=0.0),
+                    _number(
+                        "weight_decay",
+                        "Weight decay",
+                        0.0,
+                        "L2 weight decay coefficient.",
+                        minimum=0.0,
+                    ),
                 ],
                 pytorch_parameter_mapping={
                     "learning_rate": "lr",
@@ -552,11 +642,37 @@ def _build_compilation_catalog() -> CompilationCatalog:
                 "Nadam",
                 "Nesterov-accelerated adaptive moment estimation.",
                 [
-                    _number("learning_rate", "Learning rate", 0.001, "Step size for each update.", minimum=0.0),
-                    _number("beta_1", "Beta 1", 0.9, "Exponential decay for the first moment.", minimum=0.0, maximum=1.0),
-                    _number("beta_2", "Beta 2", 0.999, "Exponential decay for the second moment.", minimum=0.0, maximum=1.0),
+                    _number(
+                        "learning_rate",
+                        "Learning rate",
+                        0.001,
+                        "Step size for each update.",
+                        minimum=0.0,
+                    ),
+                    _number(
+                        "beta_1",
+                        "Beta 1",
+                        0.9,
+                        "Exponential decay for the first moment.",
+                        minimum=0.0,
+                        maximum=1.0,
+                    ),
+                    _number(
+                        "beta_2",
+                        "Beta 2",
+                        0.999,
+                        "Exponential decay for the second moment.",
+                        minimum=0.0,
+                        maximum=1.0,
+                    ),
                     _number("epsilon", "Epsilon", 1e-7, "Numerical stability term.", minimum=0.0),
-                    _number("weight_decay", "Weight decay", 0.0, "L2 weight decay coefficient.", minimum=0.0),
+                    _number(
+                        "weight_decay",
+                        "Weight decay",
+                        0.0,
+                        "L2 weight decay coefficient.",
+                        minimum=0.0,
+                    ),
                 ],
                 pytorch_parameter_mapping={
                     "learning_rate": "lr",
@@ -607,7 +723,9 @@ def _build_compilation_catalog() -> CompilationCatalog:
                 activation_contract=["sigmoid"],
                 formula=r"\operatorname{BCE}=-\frac{1}{n}\sum_{i=1}^{n}\left[y_i\log(\hat p_i)+(1-y_i)\log(1-\hat p_i)\right]",
                 parameters=[
-                    _boolean("from_logits", "From logits", False, "Interpret predictions as logits."),
+                    _boolean(
+                        "from_logits", "From logits", False, "Interpret predictions as logits."
+                    ),
                     _number(
                         "label_smoothing",
                         "Label smoothing",
@@ -636,7 +754,9 @@ def _build_compilation_catalog() -> CompilationCatalog:
                 activation_contract=["softmax"],
                 formula=r"\operatorname{CCE}=-\frac{1}{n}\sum_{i=1}^{n}\sum_{c=1}^{C}y_{ic}\log(\hat p_{ic})",
                 parameters=[
-                    _boolean("from_logits", "From logits", False, "Interpret predictions as logits."),
+                    _boolean(
+                        "from_logits", "From logits", False, "Interpret predictions as logits."
+                    ),
                     _number(
                         "label_smoothing",
                         "Label smoothing",
@@ -665,7 +785,9 @@ def _build_compilation_catalog() -> CompilationCatalog:
                 activation_contract=["softmax"],
                 formula=r"\operatorname{SCCE}=-\frac{1}{n}\sum_{i=1}^{n}\log(\hat p_{i,y_i})",
                 parameters=[
-                    _boolean("from_logits", "From logits", False, "Interpret predictions as logits."),
+                    _boolean(
+                        "from_logits", "From logits", False, "Interpret predictions as logits."
+                    ),
                     _number(
                         "label_smoothing",
                         "Label smoothing",
@@ -701,7 +823,9 @@ def _build_compilation_catalog() -> CompilationCatalog:
                 activation_contract=["linear"],
                 formula=r"L_\delta(a)=\begin{cases}\frac{1}{2}a^2,&\lvert a\rvert\leq\delta\\\delta\left(\lvert a\rvert-\frac{1}{2}\delta\right),&\text{otherwise}\end{cases}",
                 parameters=[
-                    _number("delta", "Delta", 1.0, "Quadratic-to-linear transition point.", minimum=0.0)
+                    _number(
+                        "delta", "Delta", 1.0, "Quadratic-to-linear transition point.", minimum=0.0
+                    )
                 ],
             ),
             _mapped_option(
@@ -824,8 +948,12 @@ def _build_compilation_catalog() -> CompilationCatalog:
                 activation_contract=["sigmoid", "softmax"],
                 formula=r"\operatorname{Tversky}=1-\frac{TP}{TP+\alpha FP+\beta FN}",
                 parameters=[
-                    _number("alpha", "Alpha", 0.5, "False-positive weight.", minimum=0.0, maximum=1.0),
-                    _number("beta", "Beta", 0.5, "False-negative weight.", minimum=0.0, maximum=1.0),
+                    _number(
+                        "alpha", "Alpha", 0.5, "False-positive weight.", minimum=0.0, maximum=1.0
+                    ),
+                    _number(
+                        "beta", "Beta", 0.5, "False-negative weight.", minimum=0.0, maximum=1.0
+                    ),
                     ParameterDefinition(
                         id="axis",
                         display_name="Axis",
@@ -1069,7 +1197,14 @@ def _build_compilation_catalog() -> CompilationCatalog:
                 target_contract="binary_same_shape",
                 formula=r"TP=\sum_i\mathbf{1}[\hat y_i=1\land y_i=1]",
                 parameters=[
-                    _number("threshold", "Threshold", 0.5, "Positive prediction threshold.", minimum=0.0, maximum=1.0)
+                    _number(
+                        "threshold",
+                        "Threshold",
+                        0.5,
+                        "Positive prediction threshold.",
+                        minimum=0.0,
+                        maximum=1.0,
+                    )
                 ],
                 keras_parameter_mapping={"threshold": "thresholds"},
             ),
@@ -1083,7 +1218,14 @@ def _build_compilation_catalog() -> CompilationCatalog:
                 target_contract="binary_same_shape",
                 formula=r"TN=\sum_i\mathbf{1}[\hat y_i=0\land y_i=0]",
                 parameters=[
-                    _number("threshold", "Threshold", 0.5, "Positive prediction threshold.", minimum=0.0, maximum=1.0)
+                    _number(
+                        "threshold",
+                        "Threshold",
+                        0.5,
+                        "Positive prediction threshold.",
+                        minimum=0.0,
+                        maximum=1.0,
+                    )
                 ],
                 keras_parameter_mapping={"threshold": "thresholds"},
             ),
@@ -1097,7 +1239,14 @@ def _build_compilation_catalog() -> CompilationCatalog:
                 target_contract="binary_same_shape",
                 formula=r"FP=\sum_i\mathbf{1}[\hat y_i=1\land y_i=0]",
                 parameters=[
-                    _number("threshold", "Threshold", 0.5, "Positive prediction threshold.", minimum=0.0, maximum=1.0)
+                    _number(
+                        "threshold",
+                        "Threshold",
+                        0.5,
+                        "Positive prediction threshold.",
+                        minimum=0.0,
+                        maximum=1.0,
+                    )
                 ],
                 keras_parameter_mapping={"threshold": "thresholds"},
             ),
@@ -1111,7 +1260,14 @@ def _build_compilation_catalog() -> CompilationCatalog:
                 target_contract="binary_same_shape",
                 formula=r"FN=\sum_i\mathbf{1}[\hat y_i=0\land y_i=1]",
                 parameters=[
-                    _number("threshold", "Threshold", 0.5, "Positive prediction threshold.", minimum=0.0, maximum=1.0)
+                    _number(
+                        "threshold",
+                        "Threshold",
+                        0.5,
+                        "Positive prediction threshold.",
+                        minimum=0.0,
+                        maximum=1.0,
+                    )
                 ],
                 keras_parameter_mapping={"threshold": "thresholds"},
             ),
@@ -1176,7 +1332,11 @@ def _build_compilation_catalog() -> CompilationCatalog:
                 "Cosine similarity between target and prediction vectors.",
                 keras_symbol="CosineSimilarity",
                 pytorch_adapter="cosine_similarity",
-                supported_tasks=["regression", "binary_classification", "multiclass_classification"],
+                supported_tasks=[
+                    "regression",
+                    "binary_classification",
+                    "multiclass_classification",
+                ],
                 target_contract="continuous_same_shape",
                 activation_contract=["linear", "sigmoid", "softmax"],
                 formula=r"\operatorname{CosineSimilarity}=\frac{y\cdot\hat y}{\|y\|\|\hat y\|}",
@@ -1208,7 +1368,11 @@ def _build_compilation_catalog() -> CompilationCatalog:
                 keras_symbol=None,
                 keras_adapter="prediction_mean",
                 pytorch_adapter="prediction_mean",
-                supported_tasks=["regression", "binary_classification", "multiclass_classification"],
+                supported_tasks=[
+                    "regression",
+                    "binary_classification",
+                    "multiclass_classification",
+                ],
                 target_contract="continuous_same_shape",
                 formula=r"\operatorname{PredictionMean}=\frac{1}{n}\sum_i\hat y_i",
             ),
@@ -1219,7 +1383,11 @@ def _build_compilation_catalog() -> CompilationCatalog:
                 keras_symbol=None,
                 keras_adapter="prediction_sum",
                 pytorch_adapter="prediction_sum",
-                supported_tasks=["regression", "binary_classification", "multiclass_classification"],
+                supported_tasks=[
+                    "regression",
+                    "binary_classification",
+                    "multiclass_classification",
+                ],
                 target_contract="continuous_same_shape",
                 formula=r"\operatorname{PredictionSum}=\sum_i\hat y_i",
             ),
@@ -1243,9 +1411,11 @@ def _build_compilation_catalog() -> CompilationCatalog:
 
 _COMPILATION_CATALOG_PROVIDER = StaticCompilationCatalogProvider()
 
+
 ###############################################################################
 def get_compilation_catalog_provider() -> CompilationCatalogProvider:
     return _COMPILATION_CATALOG_PROVIDER
+
 
 ###############################################################################
 class PersistentCompilationCatalogProvider:
@@ -1305,9 +1475,11 @@ class PersistentCompilationCatalogProvider:
             }
         )
 
+
 ###############################################################################
 def get_compilation_catalog() -> CompilationCatalog:
     return get_compilation_catalog_provider().get()
+
 
 ###############################################################################
 def get_compilation_catalog_for_implementation(

@@ -41,6 +41,7 @@ def _checkpoint(callback: Callable[[], None] | None) -> None:
     if callback is not None:
         callback()
 
+
 ###############################################################################
 def _base_layer_kwargs(parameters: dict[str, Any]) -> dict[str, Any]:
     return {
@@ -48,6 +49,7 @@ def _base_layer_kwargs(parameters: dict[str, Any]) -> dict[str, Any]:
         for key in ("dtype", "trainable", "autocast")
         if key in parameters and parameters[key] is not None
     }
+
 
 ###############################################################################
 def _condition_matches(condition: dict[str, Any], parameters: dict[str, Any]) -> bool:
@@ -69,6 +71,7 @@ def _condition_matches(condition: dict[str, Any], parameters: dict[str, Any]) ->
             return False
     return True
 
+
 ###############################################################################
 def _enabled_output_ports(manifest: Any, parameters: dict[str, Any]) -> list[Any]:
     return [
@@ -76,6 +79,7 @@ def _enabled_output_ports(manifest: Any, parameters: dict[str, Any]) -> list[Any
         for port in materialized_outputs(manifest, parameters)
         if _condition_matches(port.enabled_when, parameters)
     ]
+
 
 ###############################################################################
 def _recurrent_layer(
@@ -96,30 +100,14 @@ def _recurrent_layer(
         "recurrent_initializer": layer_option(
             parameters, "recurrent_initializer", graph, "orthogonal"
         ),
-        "bias_initializer": layer_option(
-            parameters, "bias_initializer", graph, "zeros"
-        ),
-        "kernel_regularizer": layer_option(
-            parameters, "kernel_regularizer", graph, "none"
-        ),
-        "recurrent_regularizer": layer_option(
-            parameters, "recurrent_regularizer", graph, "none"
-        ),
-        "bias_regularizer": layer_option(
-            parameters, "bias_regularizer", graph, "none"
-        ),
-        "activity_regularizer": layer_option(
-            parameters, "activity_regularizer", graph, "none"
-        ),
-        "kernel_constraint": layer_option(
-            parameters, "kernel_constraint", graph, "none"
-        ),
-        "recurrent_constraint": layer_option(
-            parameters, "recurrent_constraint", graph, "none"
-        ),
-        "bias_constraint": layer_option(
-            parameters, "bias_constraint", graph, "none"
-        ),
+        "bias_initializer": layer_option(parameters, "bias_initializer", graph, "zeros"),
+        "kernel_regularizer": layer_option(parameters, "kernel_regularizer", graph, "none"),
+        "recurrent_regularizer": layer_option(parameters, "recurrent_regularizer", graph, "none"),
+        "bias_regularizer": layer_option(parameters, "bias_regularizer", graph, "none"),
+        "activity_regularizer": layer_option(parameters, "activity_regularizer", graph, "none"),
+        "kernel_constraint": layer_option(parameters, "kernel_constraint", graph, "none"),
+        "recurrent_constraint": layer_option(parameters, "recurrent_constraint", graph, "none"),
+        "bias_constraint": layer_option(parameters, "bias_constraint", graph, "none"),
         "dropout": parameters.get("dropout", 0.0),
         "recurrent_dropout": parameters.get("recurrent_dropout", 0.0),
         "return_sequences": parameters.get("return_sequences", False)
@@ -142,6 +130,7 @@ def _recurrent_layer(
     kwargs["use_cudnn"] = parameters.get("use_cudnn", "auto")
     return layers.LSTM(parameters.get("units", 64), name=name, **kwargs)
 
+
 ###############################################################################
 def _keras_operation_functions(catalog: NodeCatalog) -> dict[str, Callable[..., Any]]:
     symbols = {"keras.ops.shape"}
@@ -161,6 +150,7 @@ def _keras_operation_functions(catalog: NodeCatalog) -> dict[str, Callable[..., 
         if callable(function):
             functions[symbol] = function
     return functions
+
 
 ###############################################################################
 def _transformer_encoder_block(source: Any, node_id: str, parameters: dict[str, Any]) -> Any:
@@ -182,7 +172,9 @@ def _transformer_encoder_block(source: Any, node_id: str, parameters: dict[str, 
         attention_norm_name = f"{node_id}{suffix}_attention_norm"
         ffn_norm_name = f"{node_id}{suffix}_ffn_norm"
         if pre_norm:
-            attention_input = layers.LayerNormalization(**base_kwargs, name=attention_norm_name)(current)
+            attention_input = layers.LayerNormalization(**base_kwargs, name=attention_norm_name)(
+                current
+            )
             attention = layers.MultiHeadAttention(
                 num_heads=heads,
                 key_dim=key_dim,
@@ -191,7 +183,9 @@ def _transformer_encoder_block(source: Any, node_id: str, parameters: dict[str, 
                 name=attention_name,
             )(attention_input, attention_input)
             current = layers.Add(name=f"{node_id}{suffix}_attention_residual")([current, attention])
-            feed_forward_input = layers.LayerNormalization(**base_kwargs, name=ffn_norm_name)(current)
+            feed_forward_input = layers.LayerNormalization(**base_kwargs, name=ffn_norm_name)(
+                current
+            )
         else:
             attention = layers.MultiHeadAttention(
                 num_heads=heads,
@@ -232,6 +226,7 @@ def _transformer_encoder_block(source: Any, node_id: str, parameters: dict[str, 
             )(current)
     return current
 
+
 ###############################################################################
 def build_model(
     graph: ModelGraph,
@@ -243,9 +238,7 @@ def build_model(
     _checkpoint(checkpoint)
     prepare_runtime(graph)
     catalog = catalog or get_node_catalog()
-    shape_summaries = {
-        summary.node_id: summary for summary in infer_shapes(graph, catalog)
-    }
+    shape_summaries = {summary.node_id: summary for summary in infer_shapes(graph, catalog)}
     nodes = {node.id: node for node in graph.nodes}
     tensors: dict[str, Any] = {}
     port_tensors: dict[tuple[str, str], Any] = {}
@@ -265,8 +258,7 @@ def build_model(
         manifest = catalog.get(node.definition_id, node.definition_version)
         incoming_edges = ordered_incoming_edges(graph, node_id, manifest, node.parameters)
         inputs = [
-            port_tensors[(edge.source_node_id, edge.source_port_id)]
-            for edge in incoming_edges
+            port_tensors[(edge.source_node_id, edge.source_port_id)] for edge in incoming_edges
         ]
         source = inputs[0] if inputs else None
         params = node.parameters
@@ -549,7 +541,9 @@ def build_model(
                 groups=params.get("groups", 1),
                 activation=params.get("activation", "linear"),
                 use_bias=params.get("use_bias", True),
-                kernel_initializer=layer_option(params, "kernel_initializer", graph, "glorot_uniform"),
+                kernel_initializer=layer_option(
+                    params, "kernel_initializer", graph, "glorot_uniform"
+                ),
                 bias_initializer=layer_option(params, "bias_initializer", graph, "zeros"),
                 kernel_regularizer=layer_option(params, "kernel_regularizer", graph, "none"),
                 bias_regularizer=layer_option(params, "bias_regularizer", graph, "none"),
@@ -614,7 +608,9 @@ def build_model(
                 dilation_rate=params.get("dilation_rate", [1] * dimensions),
                 activation=params.get("activation", "linear"),
                 use_bias=params.get("use_bias", True),
-                kernel_initializer=layer_option(params, "kernel_initializer", graph, "glorot_uniform"),
+                kernel_initializer=layer_option(
+                    params, "kernel_initializer", graph, "glorot_uniform"
+                ),
                 bias_initializer=layer_option(params, "bias_initializer", graph, "zeros"),
                 kernel_regularizer=layer_option(params, "kernel_regularizer", graph, "none"),
                 bias_regularizer=layer_option(params, "bias_regularizer", graph, "none"),
@@ -636,7 +632,9 @@ def build_model(
                 dilation_rate=params.get("dilation_rate", [1] * dimensions),
                 activation=params.get("activation", "linear"),
                 use_bias=params.get("use_bias", True),
-                depthwise_initializer=layer_option(params, "depthwise_initializer", graph, "glorot_uniform"),
+                depthwise_initializer=layer_option(
+                    params, "depthwise_initializer", graph, "glorot_uniform"
+                ),
                 bias_initializer=layer_option(params, "bias_initializer", graph, "zeros"),
                 depthwise_regularizer=layer_option(params, "depthwise_regularizer", graph, "none"),
                 bias_regularizer=layer_option(params, "bias_regularizer", graph, "none"),
@@ -659,8 +657,12 @@ def build_model(
                 depth_multiplier=params.get("depth_multiplier", 1),
                 activation=params.get("activation", "linear"),
                 use_bias=params.get("use_bias", True),
-                depthwise_initializer=layer_option(params, "depthwise_initializer", graph, "glorot_uniform"),
-                pointwise_initializer=layer_option(params, "pointwise_initializer", graph, "glorot_uniform"),
+                depthwise_initializer=layer_option(
+                    params, "depthwise_initializer", graph, "glorot_uniform"
+                ),
+                pointwise_initializer=layer_option(
+                    params, "pointwise_initializer", graph, "glorot_uniform"
+                ),
                 bias_initializer=layer_option(params, "bias_initializer", graph, "zeros"),
                 depthwise_regularizer=layer_option(params, "depthwise_regularizer", graph, "none"),
                 pointwise_regularizer=layer_option(params, "pointwise_regularizer", graph, "none"),
@@ -716,7 +718,9 @@ def build_model(
                     graph,
                     name=f"{node.id}_{index + 1}",
                     return_sequences=(
-                        True if index < layer_count - 1 else bool(params.get("return_sequences", False))
+                        True
+                        if index < layer_count - 1
+                        else bool(params.get("return_sequences", False))
                     ),
                 )(current)
             tensors[node_id] = current
@@ -758,14 +762,10 @@ def build_model(
                 if source_summary is not None and source_summary.outputs:
                     source_shape = next(iter(source_summary.outputs.values())).shape
             sequence_length = (
-                source_shape[1]
-                if source_shape is not None and len(source_shape) > 1
-                else None
+                source_shape[1] if source_shape is not None and len(source_shape) > 1 else None
             )
             feature_dim = (
-                source_shape[2]
-                if source_shape is not None and len(source_shape) > 2
-                else None
+                source_shape[2] if source_shape is not None and len(source_shape) > 2 else None
             )
             tensors[node_id] = SinusoidalPositionalEncoding(
                 sequence_length=(
@@ -884,7 +884,9 @@ def build_model(
             tensors[node_id] = current
         elif definition == "transformer.residual":
             tensors[node_id] = layers.Add(**_base_layer_kwargs(params), name=node.id)(inputs)
-        elif definition == "transformer.attention_mask" or manifest.semantic_role == "output_adapter":
+        elif (
+            definition == "transformer.attention_mask" or manifest.semantic_role == "output_adapter"
+        ):
             tensors[node_id] = layers.Activation(
                 "linear", **_base_layer_kwargs(params), name=node.id
             )(source)

@@ -34,9 +34,11 @@ MAX_EXACT_ELEMENTS = 1_000_000
 MAX_SAMPLE_ELEMENTS = 65_536
 HISTOGRAM_BINS = 64
 
+
 ###############################################################################
 def _utc_now() -> datetime:
     return datetime.now(UTC)
+
 
 ###############################################################################
 def _as_numpy(value: Any) -> np.ndarray:
@@ -54,12 +56,14 @@ def _as_numpy(value: Any) -> np.ndarray:
         on_cpu = on_cpu.numpy()
     return np.asarray(on_cpu)
 
+
 ###############################################################################
 def _safe_array(value: Any) -> np.ndarray:
     array = _as_numpy(value)
     if array.dtype.kind in {"O", "U", "S", "V", "c"}:
         raise ValueError(f"unsupported_dtype: tensor datatype '{array.dtype}' is not supported")
     return array
+
 
 ###############################################################################
 def _sample(array: np.ndarray) -> tuple[np.ndarray, DataMode]:
@@ -70,6 +74,7 @@ def _sample(array: np.ndarray) -> tuple[np.ndarray, DataMode]:
         return flat, "sampled"
     indexes = np.linspace(0, flat.size - 1, MAX_SAMPLE_ELEMENTS, dtype=np.int64)
     return flat[indexes], "sampled"
+
 
 ###############################################################################
 def _statistics(array: np.ndarray) -> tuple[TensorStatistics, TensorHistogram]:
@@ -118,11 +123,13 @@ def _statistics(array: np.ndarray) -> tuple[TensorStatistics, TensorHistogram]:
         TensorHistogram(mode=mode, bins=bins, counts=counts),
     )
 
+
 ###############################################################################
 def _port_items(value: Any) -> list[Any]:
     if isinstance(value, (list, tuple)):
         return list(cast(list[Any] | tuple[Any, ...], value))
     return [value]
+
 
 ###############################################################################
 def _trace_values(trace: Mapping[str, Any], node_id: str) -> dict[str, Any]:
@@ -131,6 +138,7 @@ def _trace_values(trace: Mapping[str, Any], node_id: str) -> dict[str, Any]:
         typed_raw = cast(Mapping[Any, Any], raw)
         return {str(key): value for key, value in typed_raw.items()}
     return {"output": raw}
+
 
 ###############################################################################
 def _depths(graph: ModelGraph, ordered: list[str]) -> dict[str, int]:
@@ -164,7 +172,10 @@ class _TensorStore:
         statistics, histogram = _statistics(array)
         storage_mode = "summary_only"
         value_count = 0
-        if array.nbytes <= MAX_TENSOR_BYTES and self.stored_bytes + array.nbytes <= MAX_SESSION_BYTES:
+        if (
+            array.nbytes <= MAX_TENSOR_BYTES
+            and self.stored_bytes + array.nbytes <= MAX_SESSION_BYTES
+        ):
             np.save(self.staging / f"{storage_id}.npy", array, allow_pickle=False)
             self.stored_bytes += int(array.nbytes)
             storage_mode = "full"
@@ -234,7 +245,15 @@ def persist_inspection(
                 if port.id not in output_values:
                     continue
                 for item_index, value in enumerate(_port_items(output_values[port.id])):
-                    descriptor = store(value, node_id=node_id, direction="output", port_id=port.id, item_index=item_index if len(_port_items(output_values[port.id])) > 1 else None)
+                    descriptor = store(
+                        value,
+                        node_id=node_id,
+                        direction="output",
+                        port_id=port.id,
+                        item_index=item_index
+                        if len(_port_items(output_values[port.id])) > 1
+                        else None,
+                    )
                     output_descriptors.append(descriptor)
                     output_refs[(node_id, port.id, item_index)] = descriptor
             input_descriptors: list[TensorDescriptor] = []
@@ -242,7 +261,17 @@ def persist_inspection(
                 source = output_refs.get((edge.source_node_id, edge.source_port_id, 0))
                 if source is None:
                     continue
-                input_descriptors.append(source.model_copy(update={"id": f"{node_id}:input:{edge.target_port_id}:{edge.id}", "node_id": node_id, "direction": "input", "port_id": edge.target_port_id, "storage_id": source.storage_id}))
+                input_descriptors.append(
+                    source.model_copy(
+                        update={
+                            "id": f"{node_id}:input:{edge.target_port_id}:{edge.id}",
+                            "node_id": node_id,
+                            "direction": "input",
+                            "port_id": edge.target_port_id,
+                            "storage_id": source.storage_id,
+                        }
+                    )
+                )
             node_records.append(
                 TensorInspectionNode(
                     node_id=node_id,

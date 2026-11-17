@@ -15,12 +15,15 @@ _REPOSITORY_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _COMMIT_PATTERN = re.compile(r"^[0-9a-f]{40}$")
 _COMPONENT_ID_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,79}$")
 
+
 ###############################################################################
 class MathematicalNodeSpec(BaseModel):
     type: Literal["mathematical"] = "mathematical"
     formula: str = Field(min_length=1, max_length=1200)
     expression: str | None = Field(default=None, max_length=500)
-    input_symbols: list[Literal["x"]] = Field(default_factory=lambda: ["x"], min_length=1, max_length=1)
+    input_symbols: list[Literal["x"]] = Field(
+        default_factory=lambda: ["x"], min_length=1, max_length=1
+    )
 
     # -------------------------------------------------------------------------
     @field_validator("formula")
@@ -37,6 +40,7 @@ class MathematicalNodeSpec(BaseModel):
         if self.input_symbols != ["x"]:
             raise ValueError("Mathematical custom nodes currently use the single tensor input 'x'")
         return self
+
 
 ###############################################################################
 class GraphTemplateComponent(BaseModel):
@@ -75,6 +79,7 @@ class GraphTemplateComponent(BaseModel):
         cleaned = value.strip()
         return cleaned or None
 
+
 ###############################################################################
 class GraphTemplateEdge(BaseModel):
     source_component_id: str = Field(min_length=1, max_length=80)
@@ -82,11 +87,13 @@ class GraphTemplateEdge(BaseModel):
     target_component_id: str = Field(min_length=1, max_length=80)
     target_port_id: str = Field(min_length=1, max_length=120)
 
+
 ###############################################################################
 class GraphTemplateBinding(BaseModel):
     template_port_id: str = Field(min_length=1, max_length=120)
     component_id: str = Field(min_length=1, max_length=80)
     port_id: str = Field(min_length=1, max_length=120)
+
 
 ###############################################################################
 class GraphTemplateNodeSpec(BaseModel):
@@ -110,7 +117,10 @@ class GraphTemplateNodeSpec(BaseModel):
         adjacency = {component_id: set[str]() for component_id in component_ids}
         indegree = {component_id: 0 for component_id in component_ids}
         for edge in edges:
-            if edge.source_component_id not in known_ids or edge.target_component_id not in known_ids:
+            if (
+                edge.source_component_id not in known_ids
+                or edge.target_component_id not in known_ids
+            ):
                 raise ValueError("Graph template edges must reference known components")
             if edge.source_component_id == edge.target_component_id:
                 raise ValueError("Graph template edges cannot connect a component to itself")
@@ -144,6 +154,7 @@ class GraphTemplateNodeSpec(BaseModel):
             raise ValueError(f"Graph template {kind} binding ids must be unique")
         if any(binding.component_id not in known_ids for binding in bindings):
             raise ValueError(f"Graph template {kind} bindings must reference known components")
+
 
 ###############################################################################
 class RepositoryNodeSpec(BaseModel):
@@ -201,6 +212,7 @@ CustomNodeSpec = Annotated[
     Field(discriminator="type"),
 ]
 
+
 ###############################################################################
 class CustomNodeDefinitionCreate(BaseModel):
     display_name: str = Field(min_length=1, max_length=160)
@@ -217,9 +229,11 @@ class CustomNodeDefinitionCreate(BaseModel):
             raise ValueError("Value cannot be empty")
         return cleaned
 
+
 ###############################################################################
 class CustomNodeDefinitionUpdate(CustomNodeDefinitionCreate):
     pass
+
 
 ###############################################################################
 class CustomNodeDefinitionResponse(BaseModel):
@@ -237,6 +251,7 @@ class CustomNodeDefinitionResponse(BaseModel):
     executable_template: bool = False
     created_at: datetime
     updated_at: datetime
+
 
 ###############################################################################
 class CustomNodeCatalogResponse(BaseModel):

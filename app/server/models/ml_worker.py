@@ -45,6 +45,7 @@ def _probe(backend: ExecutionBackend, api: RuntimeApi) -> None:
     finally:
         worker.cleanup()
 
+
 ###############################################################################
 def _parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
@@ -55,6 +56,7 @@ def _parse_arguments() -> argparse.Namespace:
     )
     parser.add_argument("--job-dir", type=Path)
     return parser.parse_args()
+
 
 ###############################################################################
 def _run_job_process(job_dir: Path) -> None:
@@ -88,7 +90,9 @@ def _run_job_process(job_dir: Path) -> None:
         raise SystemExit(20) from exc
     except Exception as exc:
         operation_value = payload.get("operation", {})
-        operation = cast(dict[str, Any], operation_value) if isinstance(operation_value, dict) else {}
+        operation = (
+            cast(dict[str, Any], operation_value) if isinstance(operation_value, dict) else {}
+        )
         operation_type = operation.get("type")
         error_code = "worker_failed"
         if operation_type == "tensor_inspection":
@@ -123,6 +127,7 @@ def _run_job_process(job_dir: Path) -> None:
     finally:
         if worker is not None:
             worker.cleanup()
+
 
 ###############################################################################
 def main() -> None:

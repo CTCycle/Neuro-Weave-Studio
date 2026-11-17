@@ -17,7 +17,6 @@ from repositories.models import GeneratedCodeSnapshotRecord
 
 ###############################################################################
 class CodeSnapshotRepository:
-
     # -------------------------------------------------------------------------
     def __init__(self, session: Session) -> None:
         self._session = session

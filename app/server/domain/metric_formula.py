@@ -13,6 +13,7 @@ from typing import Any, cast
 class MetricFormulaError(ValueError):
     """Raised when a user formula is outside the supported safe subset."""
 
+
 ###############################################################################
 @dataclass(frozen=True, slots=True)
 class FormulaNode:
@@ -61,6 +62,7 @@ _BINARY = {
     ast.Div: "div",
 }
 
+
 ###############################################################################
 def _read_group(value: str, start: int) -> tuple[str, int]:
     opening = value[start]
@@ -75,6 +77,7 @@ def _read_group(value: str, start: int) -> tuple[str, int]:
             if depth == 0:
                 return value[start + 1 : index], index + 1
     raise MetricFormulaError("Formula contains an unclosed group")
+
 
 ###############################################################################
 def _replace_frac(value: str) -> str:
@@ -97,6 +100,7 @@ def _replace_frac(value: str) -> str:
         index = value.find(marker, index + len(replacement))
     return value
 
+
 ###############################################################################
 def _replace_command_groups(value: str, command: str, function: str) -> str:
     marker = f"\\{command}"
@@ -113,6 +117,7 @@ def _replace_command_groups(value: str, command: str, function: str) -> str:
         index = value.find(marker, index + len(replacement))
     return value
 
+
 ###############################################################################
 def _replace_absolute(value: str) -> str:
     value = value.replace("\\left|", "|").replace("\\right|", "|")
@@ -122,16 +127,20 @@ def _replace_absolute(value: str) -> str:
         end = value.find("|", start + 1)
         if end < 0:
             raise MetricFormulaError("Absolute-value bars must be paired")
-        value = value[:start] + f"abs({value[start + 1:end]})" + value[end + 1 :]
+        value = value[:start] + f"abs({value[start + 1 : end]})" + value[end + 1 :]
     return value
+
 
 ###############################################################################
 def _replace_sums(value: str) -> str:
     pattern = re.compile(r"\\sum\s*_(?:\{[^{}]*\}|[^\s^]+)\s*\^(?:\{[^{}]*\}|[^\s]+)")
     value = pattern.sub("sum", value)
     value = re.sub(r"\bsum\s*\{", "sum(", value)
-    value = re.sub(r"(?:\(\s*1(?:\.0+)?\s*\)|1)\s*/\s*(?:\(\s*n\s*\)|n)\s*\*?\s*sum\s*\(", "mean(", value)
+    value = re.sub(
+        r"(?:\(\s*1(?:\.0+)?\s*\)|1)\s*/\s*(?:\(\s*n\s*\)|n)\s*\*?\s*sum\s*\(", "mean(", value
+    )
     return value
+
 
 ###############################################################################
 def _strip_equation_label(value: str) -> str:
@@ -146,6 +155,7 @@ def _strip_equation_label(value: str) -> str:
         elif char == "=" and depth == 0 and (index + 1 >= len(value) or value[index + 1] != "="):
             return value[index + 1 :].strip()
     return value
+
 
 ###############################################################################
 def _normalize_latex(value: str) -> str:
@@ -177,12 +187,17 @@ def _normalize_latex(value: str) -> str:
         raise MetricFormulaError("Formula cannot be empty")
     return value
 
+
 ###############################################################################
 def _from_python(node: ast.AST, depth: int, count: list[int]) -> FormulaNode:
     count[0] += 1
     if count[0] > _MAX_NODES or depth > _MAX_DEPTH:
         raise MetricFormulaError("Formula is too complex")
-    if isinstance(node, ast.Constant) and isinstance(node.value, int | float) and not isinstance(node.value, bool):
+    if (
+        isinstance(node, ast.Constant)
+        and isinstance(node.value, int | float)
+        and not isinstance(node.value, bool)
+    ):
         return FormulaNode("constant", float(node.value))
     if isinstance(node, ast.Name):
         if node.id == "y":
@@ -194,7 +209,9 @@ def _from_python(node: ast.AST, depth: int, count: list[int]) -> FormulaNode:
         child = _from_python(node.operand, depth + 1, count)
         return child if isinstance(node.op, ast.UAdd) else FormulaNode("neg", args=(child,))
     if isinstance(node, ast.BinOp):
-        operation = next((name for operator, name in _BINARY.items() if isinstance(node.op, operator)), None)
+        operation = next(
+            (name for operator, name in _BINARY.items() if isinstance(node.op, operator)), None
+        )
         if operation is None:
             if isinstance(node.op, ast.Pow):
                 exponent = _from_python(node.right, depth + 1, count)
@@ -202,12 +219,23 @@ def _from_python(node: ast.AST, depth: int, count: list[int]) -> FormulaNode:
                     raise MetricFormulaError("Only square (power 2) is supported")
                 return FormulaNode("square", args=(_from_python(node.left, depth + 1, count),))
             raise MetricFormulaError("Only +, -, *, and / are supported")
-        return FormulaNode(operation, args=(_from_python(node.left, depth + 1, count), _from_python(node.right, depth + 1, count)))
-    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _FUNCTIONS:
+        return FormulaNode(
+            operation,
+            args=(
+                _from_python(node.left, depth + 1, count),
+                _from_python(node.right, depth + 1, count),
+            ),
+        )
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id in _FUNCTIONS
+    ):
         if node.keywords or len(node.args) != 1:
             raise MetricFormulaError(f"{node.func.id} accepts exactly one argument")
         return FormulaNode(node.func.id, args=(_from_python(node.args[0], depth + 1, count),))
     raise MetricFormulaError("Formula contains an unsupported expression")
+
 
 ###############################################################################
 def parse_metric_formula(formula: str) -> FormulaNode:
@@ -223,8 +251,11 @@ def parse_metric_formula(formula: str) -> FormulaNode:
         raise MetricFormulaError("Formula syntax is invalid") from exc
     return _from_python(tree.body, 0, [0])
 
+
 ###############################################################################
-def emit_metric_formula(node: FormulaNode, backend: str, target: str = "y_true", prediction: str = "y_pred") -> str:
+def emit_metric_formula(
+    node: FormulaNode, backend: str, target: str = "y_true", prediction: str = "y_pred"
+) -> str:
     """Emit an expression using only the selected backend's tensor primitives."""
 
     if node.op == "target":
@@ -260,6 +291,7 @@ def emit_metric_formula(node: FormulaNode, backend: str, target: str = "y_true",
         return f"jnp.{function}({argument})"
     raise MetricFormulaError(f"Unsupported formula backend '{backend}'")
 
+
 ###############################################################################
 def evaluate_metric_formula(
     node: FormulaNode,
@@ -280,7 +312,9 @@ def evaluate_metric_formula(
     if node.op in {"add", "sub", "mul", "div"}:
         left = evaluate_metric_formula(node.args[0], target, prediction, operations)
         right = evaluate_metric_formula(node.args[1], target, prediction, operations)
-        return {"add": left + right, "sub": left - right, "mul": left * right, "div": left / right}[node.op]
+        return {"add": left + right, "sub": left - right, "mul": left * right, "div": left / right}[
+            node.op
+        ]
     argument = evaluate_metric_formula(node.args[0], target, prediction, operations)
     function = operations.get(node.op)
     if not callable(function):

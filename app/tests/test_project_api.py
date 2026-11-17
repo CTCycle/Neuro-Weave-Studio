@@ -41,9 +41,11 @@ from services.runtime_controller import RuntimeController
 
 # Consolidated from test_api_projects.py
 
+
 ###############################################################################
 def fail_update_graph_replace(*_args: object, **_kwargs: object) -> None:
     raise RuntimeError("graph replacement failed")
+
 
 ###############################################################################
 def ensure_discovery(client: httpx2.Client, backend: str, api: str) -> dict[str, object]:
@@ -62,6 +64,7 @@ def ensure_discovery(client: httpx2.Client, backend: str, api: str) -> dict[str,
             return cast(dict[str, object], current)
         time.sleep(0.05)
     pytest.fail(f"{backend}/{api} discovery did not finish")
+
 
 ###############################################################################
 def project_payload() -> dict[str, object]:
@@ -125,6 +128,7 @@ def project_payload() -> dict[str, object]:
         },
     }
 
+
 ###############################################################################
 def execution_worker(client: httpx2.Client) -> dict[str, object]:
     metadata = client.get("/api/metadata").json()
@@ -149,6 +153,7 @@ def execution_worker(client: httpx2.Client) -> dict[str, object]:
         "memory_policy": {"kind": "default"},
         "precision": "float32",
     }
+
 
 ###############################################################################
 def native_execution_worker(client: httpx2.Client) -> dict[str, object]:
@@ -176,6 +181,7 @@ def native_execution_worker(client: httpx2.Client) -> dict[str, object]:
         "precision": "float32",
     }
 
+
 ###############################################################################
 def wait_for_job(client: httpx2.Client, job_id: str) -> dict[str, Any]:
     deadline = time.monotonic() + 300
@@ -185,6 +191,7 @@ def wait_for_job(client: httpx2.Client, job_id: str) -> dict[str, Any]:
             return job
         time.sleep(0.05)
     pytest.fail(f"job {job_id} did not reach a terminal state")
+
 
 ###############################################################################
 def test_project_revision_workflow_invalidates_generated_source_and_rejects_stale_save(
@@ -258,6 +265,7 @@ def test_project_revision_workflow_invalidates_generated_source_and_rejects_stal
     missing_revision = project_payload()
     assert client.put(f"/api/projects/{project['id']}", json=missing_revision).status_code == 422
 
+
 ###############################################################################
 def test_project_revision_survives_application_restart(
     tmp_path: Path,
@@ -292,6 +300,7 @@ def test_project_revision_survives_application_restart(
         assert listed.status_code == 200
         assert any(item["id"] == created["id"] for item in listed.json()["projects"])
 
+
 ###############################################################################
 def test_model_export_publishes_only_verified_artifact(client: httpx2.Client) -> None:
     project = client.post("/api/projects", json=project_payload()).json()
@@ -313,6 +322,7 @@ def test_model_export_publishes_only_verified_artifact(client: httpx2.Client) ->
     artifact = client.get(f"/api/execution/jobs/{job_id}/artifact")
     assert artifact.status_code == 200
     assert artifact.content.startswith(b"PK")
+
 
 ###############################################################################
 def test_model_export_rejects_invalid_graph_before_worker_start(
@@ -343,6 +353,7 @@ def test_model_export_rejects_invalid_graph_before_worker_start(
     assert response.json()["detail"]["code"] == "model_validation_failed"
     assert not list((tmp_path / "exports").rglob("*"))
 
+
 ###############################################################################
 def test_model_export_rejects_worker_profile_mismatch_before_job_creation(
     client: httpx2.Client,
@@ -369,6 +380,7 @@ def test_model_export_rejects_worker_profile_mismatch_before_job_creation(
     assert detail["code"] == "model_validation_failed"
     assert detail["diagnostics"][0]["code"] == "runtime_backend_mismatch"
     assert client.get("/api/execution/jobs", params={"active_only": True}).json() == []
+
 
 ###############################################################################
 def test_export_capabilities_expose_matrix_and_explicit_reasons(
@@ -398,6 +410,7 @@ def test_export_capabilities_expose_matrix_and_explicit_reasons(
     opset = next(item for item in formats["onnx"]["options"] if item["id"] == "opset_version")
     assert opset["choices"] == [17, 18]
 
+
 ###############################################################################
 def test_unsupported_onnx_opset_is_rejected_at_request_boundary(client: httpx2.Client) -> None:
     response = client.post(
@@ -421,6 +434,7 @@ def test_unsupported_onnx_opset_is_rejected_at_request_boundary(client: httpx2.C
 
     assert response.status_code == 422
 
+
 ###############################################################################
 def test_removed_keras_export_operation_is_rejected(client: httpx2.Client) -> None:
     project = client.post("/api/projects", json=project_payload()).json()
@@ -434,6 +448,7 @@ def test_removed_keras_export_operation_is_rejected(client: httpx2.Client) -> No
 
     assert response.status_code == 422
 
+
 ###############################################################################
 def test_project_create_requires_current_backend_and_graph_contracts(
     client: httpx2.Client,
@@ -446,6 +461,7 @@ def test_project_create_requires_current_backend_and_graph_contracts(
     cast(dict[str, Any], old_graph["graph"])["schema_version"] = 4
     assert client.post("/api/projects", json=old_graph).status_code == 422
 
+
 ###############################################################################
 def test_project_import_requires_current_bundle_format(client: httpx2.Client) -> None:
     project = client.post("/api/projects", json=project_payload()).json()
@@ -453,6 +469,7 @@ def test_project_import_requires_current_bundle_format(client: httpx2.Client) ->
     bundle["format_version"] = 5
 
     assert client.post("/api/projects/import", json=bundle).status_code == 422
+
 
 ###############################################################################
 def test_native_model_export_publishes_pt2_artifact(client: httpx2.Client) -> None:
@@ -482,6 +499,7 @@ def test_native_model_export_publishes_pt2_artifact(client: httpx2.Client) -> No
     assert artifact.status_code == 200
     assert artifact.content[:2] == b"PK"
 
+
 ###############################################################################
 def test_project_json_export_import_preserves_editable_graph(
     client: httpx2.Client,
@@ -495,6 +513,7 @@ def test_project_json_export_import_preserves_editable_graph(
     assert imported.status_code == 201
     assert imported.json()["name"] == "API MLP"
     assert imported.json()["graph"] == project["graph"]
+
 
 ###############################################################################
 def test_update_rolls_back_metadata_and_revision_when_graph_persistence_fails(
@@ -516,7 +535,9 @@ def test_update_rolls_back_metadata_and_revision_when_graph_persistence_fails(
     assert unchanged.json()["name"] == created["name"]
     assert unchanged.json()["current_revision"] == 1
 
+
 # Consolidated from test_project_route_errors.py
+
 
 ###############################################################################
 def raise_create_conflict(
@@ -524,6 +545,7 @@ def raise_create_conflict(
     _payload: object,
 ) -> None:
     raise GraphPersistenceError("Project graph conflicts with the relational schema")
+
 
 ###############################################################################
 def raise_duplicate_conflict(
@@ -533,9 +555,11 @@ def raise_duplicate_conflict(
 ) -> None:
     raise GraphPersistenceError("Project graph conflicts with the relational schema")
 
+
 ###############################################################################
 def raise_keras_import_conflict(*_args: object, **_kwargs: object) -> NoReturn:
     raise GraphPersistenceError("Project graph conflicts with the relational schema")
+
 
 ###############################################################################
 def test_project_import_maps_persistence_conflict_to_409(
@@ -559,6 +583,7 @@ def test_project_import_maps_persistence_conflict_to_409(
     assert response.status_code == 409
     assert response.json()["detail"] == "Project graph conflicts with the relational schema"
 
+
 ###############################################################################
 def test_project_duplicate_maps_persistence_conflict_to_409(
     client: TestClient,
@@ -573,6 +598,7 @@ def test_project_duplicate_maps_persistence_conflict_to_409(
 
     assert response.status_code == 409
     assert response.json()["detail"] == "Project graph conflicts with the relational schema"
+
 
 ###############################################################################
 def test_keras_import_maps_persistence_conflict_to_409(
@@ -590,6 +616,7 @@ def test_keras_import_maps_persistence_conflict_to_409(
     assert response.status_code == 409
     assert response.json()["detail"] == "Project graph conflicts with the relational schema"
 
+
 ###############################################################################
 def test_unknown_api_get_does_not_fall_through_to_the_spa(client: TestClient) -> None:
     for path in ("/api/health", "/api/metrics/metric.missing"):
@@ -599,10 +626,14 @@ def test_unknown_api_get_does_not_fall_through_to_the_spa(client: TestClient) ->
         assert response.headers["content-type"].startswith("application/json")
         assert response.json()["detail"] == "API route not found"
 
+
 # Consolidated from test_project_catalog_performance.py
 
+
 ###############################################################################
-def _test_project_catalog_performance_project_payload(name: str, *, extra_dense: bool = False) -> dict[str, object]:
+def _test_project_catalog_performance_project_payload(
+    name: str, *, extra_dense: bool = False
+) -> dict[str, object]:
     payload: dict[str, object] = {
         "name": name,
         "description": "Project catalog query-count regression test",
@@ -703,6 +734,7 @@ def _test_project_catalog_performance_project_payload(name: str, *, extra_dense:
         )
     return payload
 
+
 ###############################################################################
 class _ProjectListQueryCounter:
     def __init__(self) -> None:
@@ -727,11 +759,15 @@ def count_project_list_queries(client: TestClient) -> int:
         event.remove(engine, "before_cursor_execute", listener)
     return counter.statements
 
+
 ###############################################################################
 def test_project_catalog_query_count_does_not_scale_with_project_count(client: TestClient) -> None:
     expected_shapes: dict[str, tuple[int, int]] = {}
     created = client.post(
-        "/api/projects", json=_test_project_catalog_performance_project_payload("Catalog model 1", extra_dense=False)
+        "/api/projects",
+        json=_test_project_catalog_performance_project_payload(
+            "Catalog model 1", extra_dense=False
+        ),
     )
     assert created.status_code == 201, created.text
     expected_shapes[str(created.json()["id"])] = (3, 2)
@@ -741,7 +777,9 @@ def test_project_catalog_query_count_does_not_scale_with_project_count(client: T
         extra_dense = index % 2 == 0
         created = client.post(
             "/api/projects",
-            json=_test_project_catalog_performance_project_payload(f"Catalog model {index}", extra_dense=extra_dense),
+            json=_test_project_catalog_performance_project_payload(
+                f"Catalog model {index}", extra_dense=extra_dense
+            ),
         )
         assert created.status_code == 201, created.text
         expected_shapes[str(created.json()["id"])] = (4, 3) if extra_dense else (3, 2)
@@ -761,7 +799,9 @@ def test_project_catalog_query_count_does_not_scale_with_project_count(client: T
         assert summary["input_count"] == 1
         assert summary["output_count"] == 1
 
+
 # Consolidated from test_model_builder_export_regressions.py
+
 
 ###############################################################################
 def _tensorflow_native(**payload: object) -> TensorFlowNativeConfiguration:
@@ -772,6 +812,7 @@ def _tensorflow_native(**payload: object) -> TensorFlowNativeConfiguration:
 def _jax_native(**payload: object) -> JaxNativeConfiguration:
     return JaxNativeConfiguration.model_validate(payload)
 
+
 ###############################################################################
 def _node(node_id: str, definition_id: str, parameters: dict[str, object]) -> NodeInstance:
     return NodeInstance(
@@ -780,6 +821,7 @@ def _node(node_id: str, definition_id: str, parameters: dict[str, object]) -> No
         position=Position(x=0, y=0),
         parameters=parameters,
     )
+
 
 ###############################################################################
 def _edge(edge_id: str, source: str, target: str) -> EdgeInstance:
@@ -790,6 +832,7 @@ def _edge(edge_id: str, source: str, target: str) -> EdgeInstance:
         target_node_id=target,
         target_port_id="input",
     )
+
 
 ###############################################################################
 def _dense_graph(*, jit_compile: bool = False) -> ModelGraph:
@@ -810,6 +853,7 @@ def _dense_graph(*, jit_compile: bool = False) -> ModelGraph:
             ),
         ),
     )
+
 
 ###############################################################################
 def _jax_transformer_graph() -> ModelGraph:
@@ -846,6 +890,7 @@ def _jax_transformer_graph() -> ModelGraph:
             _edge("encoder-output", "encoder", "output"),
         ],
     )
+
 
 ###############################################################################
 def _native_jax_multi_input_graph() -> ModelGraph:
@@ -884,8 +929,11 @@ def _native_jax_multi_input_graph() -> ModelGraph:
         ),
     )
 
+
 ###############################################################################
-def _worker(controller: RuntimeController, backend: ExecutionBackend, api: RuntimeApi) -> WorkerConfiguration:
+def _worker(
+    controller: RuntimeController, backend: ExecutionBackend, api: RuntimeApi
+) -> WorkerConfiguration:
     status = controller.backend_statuses.get(backend)
     if status is None or not status.available:
         pytest.skip(f"{backend.value} runtime is unavailable")
@@ -903,6 +951,7 @@ def _worker(controller: RuntimeController, backend: ExecutionBackend, api: Runti
         precision="float32",
     )
 
+
 ###############################################################################
 def _wait(controller: RuntimeController, job_id: str) -> JobResponse:
     deadline = time.monotonic() + 300
@@ -913,6 +962,7 @@ def _wait(controller: RuntimeController, job_id: str) -> JobResponse:
         time.sleep(0.05)
     controller.stop(job_id)
     raise TimeoutError(f"ML worker job {job_id} timed out")
+
 
 ###############################################################################
 def _export(
@@ -950,6 +1000,7 @@ def _export(
     assert destination.is_file()
     return result
 
+
 ###############################################################################
 @pytest.fixture
 def controller(tmp_path: Path):
@@ -962,6 +1013,7 @@ def controller(tmp_path: Path):
     runtime.probe_statuses(force_refresh=True)
     yield runtime
     runtime.shutdown()
+
 
 ###############################################################################
 def test_native_tensorflow_onnx_export_inlines_jit_call_graph(
@@ -976,6 +1028,7 @@ def test_native_tensorflow_onnx_export_inlines_jit_call_graph(
         ExportFormat.ONNX,
         tmp_path / "native_tensorflow_jit.onnx",
     )
+
 
 ###############################################################################
 def test_native_smoke_reports_training_not_run(
@@ -998,6 +1051,7 @@ def test_native_smoke_reports_training_not_run(
     assert result.result is not None
     assert result.result["training"] == "not_run"
 
+
 ###############################################################################
 def test_keras_jax_positional_encoding_onnx_export_uses_static_sequence_shape(
     controller: RuntimeController,
@@ -1011,6 +1065,7 @@ def test_keras_jax_positional_encoding_onnx_export_uses_static_sequence_shape(
         ExportFormat.ONNX,
         tmp_path / "keras_jax_positional.onnx",
     )
+
 
 ###############################################################################
 def test_native_jax_onnx_export_uses_direct_jax2onnx_bridge(
@@ -1028,12 +1083,16 @@ def test_native_jax_onnx_export_uses_direct_jax2onnx_bridge(
     assert result.artifact is not None
     assert result.artifact.conversion is ExportConversion.NATIVE
 
+
 ###############################################################################
 def _missing_executable(_name: str) -> None:
     return None
 
+
 ###############################################################################
-def test_pytorch_compile_capability_requires_msvc_on_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_pytorch_compile_capability_requires_msvc_on_windows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import models.pytorch_worker as pytorch_worker_module
 
     monkeypatch.setattr(pytorch_worker_module.sys, "platform", "win32")

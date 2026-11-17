@@ -69,18 +69,20 @@ from services.tensor_inspection_service import cleanup_inspection_sessions
 LOGGER = logging.getLogger(__name__)
 DISCOVERY_SNAPSHOT_SCHEMA_VERSION = 3
 
+
 ###############################################################################
 def _empty_diagnostics() -> dict[str, int | None]:
     return {}
 
+
 ###############################################################################
 class RuntimeControllerError(RuntimeError):
-
     # -------------------------------------------------------------------------
     def __init__(self, code: str, message: str, *, details: dict[str, Any] | None = None) -> None:
         self.code = code
         self.details = details or {}
         super().__init__(message)
+
 
 ###############################################################################
 @dataclass
@@ -118,6 +120,7 @@ class _JobRecord:
     restart_reason: str = "new_job"
     monitor: threading.Thread | None = None
 
+
 ###############################################################################
 class RuntimeController:
     """Owns short-lived ML workers, leases, lifecycle state, and diagnostics."""
@@ -141,10 +144,14 @@ class RuntimeController:
         # validated its fingerprint.  Keep that distinction out of the public
         # contract while preventing an unvalidated cache from starting a job.
         self._validated_discovery_keys: set[tuple[ExecutionBackend, RuntimeApi]] = set()
-        self._discovery_futures: dict[tuple[ExecutionBackend, RuntimeApi], Future[RuntimeDiscoveryResponse]] = {}
+        self._discovery_futures: dict[
+            tuple[ExecutionBackend, RuntimeApi], Future[RuntimeDiscoveryResponse]
+        ] = {}
         self._probe_processes: dict[tuple[ExecutionBackend, RuntimeApi], subprocess.Popen[str]] = {}
         self._log_drainers: dict[int, threading.Thread] = {}
-        self._discovery_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="runtime-discovery")
+        self._discovery_executor = ThreadPoolExecutor(
+            max_workers=2, thread_name_prefix="runtime-discovery"
+        )
         self._shutting_down = False
         self._sweep_orphaned_jobs()
         self._load_cached_statuses()
@@ -177,8 +184,7 @@ class RuntimeController:
                 "runtime_discovery_path",
             )
             if active_jobs and any(
-                getattr(previous, field) != getattr(settings, field)
-                for field in controller_fields
+                getattr(previous, field) != getattr(settings, field) for field in controller_fields
             ):
                 raise RuntimeControllerError(
                     "configuration_busy",
@@ -208,7 +214,9 @@ class RuntimeController:
             return self._api_statuses.get((backend, api))
 
     # -------------------------------------------------------------------------
-    def discovery_status(self, backend: ExecutionBackend, api: RuntimeApi) -> RuntimeDiscoveryResponse:
+    def discovery_status(
+        self, backend: ExecutionBackend, api: RuntimeApi
+    ) -> RuntimeDiscoveryResponse:
         """Return the current state without starting a framework import."""
         with self._lock:
             api_status = self._api_statuses.get((backend, api))
@@ -246,7 +254,9 @@ class RuntimeController:
         key = (backend, api)
         with self._lock:
             if self._shutting_down:
-                raise RuntimeControllerError("controller_shutting_down", "The ML runtime is shutting down")
+                raise RuntimeControllerError(
+                    "controller_shutting_down", "The ML runtime is shutting down"
+                )
             running = self._discovery_futures.get(key)
             if running is not None and not running.done():
                 return self.discovery_status(backend, api)
@@ -259,7 +269,9 @@ class RuntimeController:
             ):
                 return self.discovery_status(backend, api)
             self._set_api_state(backend, api, RuntimeDiscoveryState.CHECKING)
-            future = self._discovery_executor.submit(self._discover_one, backend, api, force_refresh)
+            future = self._discovery_executor.submit(
+                self._discover_one, backend, api, force_refresh
+            )
             self._discovery_futures[key] = future
             future.add_done_callback(lambda completed: self._discovery_finished(key, completed))
             return self.discovery_status(backend, api)
@@ -275,9 +287,13 @@ class RuntimeController:
         try:
             future.result()
         except Exception:  # pragma: no cover - defensive worker boundary
-            LOGGER.exception("runtime_discovery failed backend=%s api=%s", key[0].value, key[1].value)
+            LOGGER.exception(
+                "runtime_discovery failed backend=%s api=%s", key[0].value, key[1].value
+            )
             with self._lock:
-                self._set_api_state(key[0], key[1], RuntimeDiscoveryState.FAILED, reason_code="worker_failed")
+                self._set_api_state(
+                    key[0], key[1], RuntimeDiscoveryState.FAILED, reason_code="worker_failed"
+                )
         finally:
             with self._lock:
                 if self._discovery_futures.get(key) is future:
@@ -295,10 +311,14 @@ class RuntimeController:
         cached = None if force_refresh else self._load_discovery_snapshot(fingerprint)
         if cached is not None:
             cached_status = cached.get(backend)
-            cached_api = next(
-                (item for item in cached_status.runtime_apis if item.id is api),
-                None,
-            ) if cached_status is not None else None
+            cached_api = (
+                next(
+                    (item for item in cached_status.runtime_apis if item.id is api),
+                    None,
+                )
+                if cached_status is not None
+                else None
+            )
             if cached_api is None or cached_api.state in {
                 RuntimeDiscoveryState.UNCHECKED,
                 RuntimeDiscoveryState.CHECKING,
@@ -309,17 +329,21 @@ class RuntimeController:
                 cached = None
         if cached is not None:
             validated = {
-                backend: status.model_copy(update={
-                    "runtime_apis": [
-                        api_status.model_copy(update={
-                            "source": "snapshot",
-                            "checked_at": api_status.checked_at or utc_now(),
-                        })
-                        for api_status in status.runtime_apis
-                    ],
-                    "discovery_source": "snapshot",
-                    "last_checked_at": status.last_checked_at or utc_now(),
-                })
+                backend: status.model_copy(
+                    update={
+                        "runtime_apis": [
+                            api_status.model_copy(
+                                update={
+                                    "source": "snapshot",
+                                    "checked_at": api_status.checked_at or utc_now(),
+                                }
+                            )
+                            for api_status in status.runtime_apis
+                        ],
+                        "discovery_source": "snapshot",
+                        "last_checked_at": status.last_checked_at or utc_now(),
+                    }
+                )
                 for backend, status in cached.items()
             }
             self._apply_backend_statuses(validated)
@@ -336,7 +360,12 @@ class RuntimeController:
                     }
                 )
             result = self.discovery_status(backend, api)
-            LOGGER.info("runtime_discovery backend=%s api=%s source=snapshot duration_ms=%s", backend.value, api.value, round((time.perf_counter() - started) * 1000, 1))
+            LOGGER.info(
+                "runtime_discovery backend=%s api=%s source=snapshot duration_ms=%s",
+                backend.value,
+                api.value,
+                round((time.perf_counter() - started) * 1000, 1),
+            )
             return result
 
         available, reason, capabilities = self._probe_backend_api(backend, api)
@@ -350,9 +379,16 @@ class RuntimeController:
                 source="live",
                 capabilities=capabilities,
             )
-            self._write_discovery_snapshot(fingerprint, fingerprint_inputs, dict(self._backend_statuses))
+            self._write_discovery_snapshot(
+                fingerprint, fingerprint_inputs, dict(self._backend_statuses)
+            )
         result = self.discovery_status(backend, api)
-        LOGGER.info("runtime_discovery backend=%s api=%s source=live duration_ms=%s", backend.value, api.value, round((time.perf_counter() - started) * 1000, 1))
+        LOGGER.info(
+            "runtime_discovery backend=%s api=%s source=live duration_ms=%s",
+            backend.value,
+            api.value,
+            round((time.perf_counter() - started) * 1000, 1),
+        )
         return result
 
     # -------------------------------------------------------------------------
@@ -363,23 +399,34 @@ class RuntimeController:
         except (OSError, json.JSONDecodeError):
             payload = None
         typed_payload = cast(dict[str, object], payload) if isinstance(payload, dict) else None
-        if typed_payload is None or typed_payload.get("schema_version") != DISCOVERY_SNAPSHOT_SCHEMA_VERSION:
+        if (
+            typed_payload is None
+            or typed_payload.get("schema_version") != DISCOVERY_SNAPSHOT_SCHEMA_VERSION
+        ):
             statuses: dict[ExecutionBackend, ExecutionBackendStatus] = {
                 backend: self._unchecked_status(backend) for backend in ExecutionBackend
             }
         else:
             raw_statuses = typed_payload.get("statuses")
-            typed_statuses = cast(dict[str, object], raw_statuses) if isinstance(raw_statuses, dict) else None
+            typed_statuses = (
+                cast(dict[str, object], raw_statuses) if isinstance(raw_statuses, dict) else None
+            )
             statuses = {}
             try:
                 for backend in ExecutionBackend:
                     raw = typed_statuses.get(backend.value) if typed_statuses is not None else None
-                    statuses[backend] = self._normalize_cached_status(
-                        ExecutionBackendStatus.model_validate(raw),
-                        typed_payload.get("recorded_at"),
-                    ) if isinstance(raw, dict) else self._unchecked_status(backend)
+                    statuses[backend] = (
+                        self._normalize_cached_status(
+                            ExecutionBackendStatus.model_validate(raw),
+                            typed_payload.get("recorded_at"),
+                        )
+                        if isinstance(raw, dict)
+                        else self._unchecked_status(backend)
+                    )
             except ValueError:
-                statuses = {backend: self._unchecked_status(backend) for backend in ExecutionBackend}
+                statuses = {
+                    backend: self._unchecked_status(backend) for backend in ExecutionBackend
+                }
         self._apply_backend_statuses(statuses)
 
     # -------------------------------------------------------------------------
@@ -393,14 +440,20 @@ class RuntimeController:
             available=False,
             reason_code="not_checked" if installed else "dependency_missing",
             runtime_apis=[
-                RuntimeApiStatus(id=api, available=False, reason_code="not_checked" if installed else "dependency_missing")
+                RuntimeApiStatus(
+                    id=api,
+                    available=False,
+                    reason_code="not_checked" if installed else "dependency_missing",
+                )
                 for api in RuntimeApi
             ],
         )
 
     # -------------------------------------------------------------------------
     @staticmethod
-    def _normalize_cached_status(status: ExecutionBackendStatus, recorded_at: object) -> ExecutionBackendStatus:
+    def _normalize_cached_status(
+        status: ExecutionBackendStatus, recorded_at: object
+    ) -> ExecutionBackendStatus:
         checked_at = None
         if isinstance(recorded_at, str):
             with suppress(ValueError):
@@ -413,13 +466,17 @@ class RuntimeController:
             if api.state is RuntimeDiscoveryState.UNCHECKED and not api.available:
                 apis.append(api.model_copy(update={"source": "none", "checked_at": None}))
             else:
-                apis.append(api.model_copy(update={
-                    "state": api.state
-                    if api.state is not RuntimeDiscoveryState.UNCHECKED
-                    else RuntimeDiscoveryState.VERIFIED,
-                    "source": "snapshot",
-                    "checked_at": checked_at,
-                }))
+                apis.append(
+                    api.model_copy(
+                        update={
+                            "state": api.state
+                            if api.state is not RuntimeDiscoveryState.UNCHECKED
+                            else RuntimeDiscoveryState.VERIFIED,
+                            "source": "snapshot",
+                            "checked_at": checked_at,
+                        }
+                    )
+                )
         if any(api.state is RuntimeDiscoveryState.CHECKING for api in apis):
             aggregate_state = RuntimeDiscoveryState.CHECKING
         elif any(api.available for api in apis):
@@ -430,12 +487,16 @@ class RuntimeController:
             aggregate_state = RuntimeDiscoveryState.UNAVAILABLE
         else:
             aggregate_state = RuntimeDiscoveryState.UNCHECKED
-        return status.model_copy(update={
-            "runtime_apis": apis,
-            "discovery_state": aggregate_state,
-            "discovery_source": "snapshot" if any(api.source == "snapshot" for api in apis) else "none",
-            "last_checked_at": checked_at,
-        })
+        return status.model_copy(
+            update={
+                "runtime_apis": apis,
+                "discovery_state": aggregate_state,
+                "discovery_source": "snapshot"
+                if any(api.source == "snapshot" for api in apis)
+                else "none",
+                "last_checked_at": checked_at,
+            }
+        )
 
     # -------------------------------------------------------------------------
     def _set_api_state(
@@ -451,9 +512,15 @@ class RuntimeController:
     ) -> None:
         current = self._backend_statuses.get(backend) or self._unchecked_status(backend)
         current_api = next((item for item in current.runtime_apis if item.id is api), None)
-        api_available = current_api.available if available is None and current_api else bool(available)
+        api_available = (
+            current_api.available if available is None and current_api else bool(available)
+        )
         checked_at = current_api.checked_at if current_api else None
-        if state in {RuntimeDiscoveryState.VERIFIED, RuntimeDiscoveryState.UNAVAILABLE, RuntimeDiscoveryState.FAILED}:
+        if state in {
+            RuntimeDiscoveryState.VERIFIED,
+            RuntimeDiscoveryState.UNAVAILABLE,
+            RuntimeDiscoveryState.FAILED,
+        }:
             checked_at = utc_now()
         updated_reason = reason_code
         if updated_reason is None and not api_available:
@@ -466,10 +533,7 @@ class RuntimeController:
             source=source or (current_api.source if current_api else "none"),
             checked_at=checked_at,
         )
-        updated_apis = [
-            updated_api if item.id is api else item
-            for item in current.runtime_apis
-        ]
+        updated_apis = [updated_api if item.id is api else item for item in current.runtime_apis]
         if not any(item.id is api for item in current.runtime_apis):
             updated_apis.append(updated_api)
         capability_values = capabilities or {}
@@ -477,9 +541,22 @@ class RuntimeController:
         raw_devices = capability_values.get("devices")
         if isinstance(raw_devices, list):
             device_items = cast(list[object], raw_devices)
-            devices = [RuntimeDevice.model_validate(item) for item in device_items if isinstance(item, dict)]
+            devices = [
+                RuntimeDevice.model_validate(item)
+                for item in device_items
+                if isinstance(item, dict)
+            ]
         if api_available and not devices:
-            devices = [RuntimeDevice(device_id="cpu", lease_key="cpu", kind="cpu", name="CPU", accelerator="cpu", supported_memory_policies=[MemoryPolicyKind.DEFAULT])]
+            devices = [
+                RuntimeDevice(
+                    device_id="cpu",
+                    lease_key="cpu",
+                    kind="cpu",
+                    name="CPU",
+                    accelerator="cpu",
+                    supported_memory_policies=[MemoryPolicyKind.DEFAULT],
+                )
+            ]
         compilers = current.native_compilers
         raw_compilers = capability_values.get("native_compilers")
         if api is RuntimeApi.NATIVE and isinstance(raw_compilers, dict):
@@ -487,19 +564,29 @@ class RuntimeController:
             compilers = {str(key): bool(value) for key, value in compiler_items.items()}
         any_available = any(item.available for item in updated_apis)
         any_checking = any(item.state is RuntimeDiscoveryState.CHECKING for item in updated_apis)
-        aggregate_state = RuntimeDiscoveryState.CHECKING if any_checking else (RuntimeDiscoveryState.VERIFIED if any_available else state)
-        self._backend_statuses[backend] = current.model_copy(update={
-            "runtime_apis": updated_apis,
-            "available": any_available,
-            "reason_code": None if any_available else (reason_code or current.reason_code),
-            "accelerator": str(capability_values.get("accelerator")) if api_available and capability_values.get("accelerator") else current.accelerator,
-            "device_name": str(capability_values.get("device_name")) if api_available and capability_values.get("device_name") else current.device_name,
-            "devices": devices,
-            "native_compilers": compilers,
-            "discovery_state": aggregate_state,
-            "discovery_source": source or current.discovery_source,
-            "last_checked_at": checked_at,
-        })
+        aggregate_state = (
+            RuntimeDiscoveryState.CHECKING
+            if any_checking
+            else (RuntimeDiscoveryState.VERIFIED if any_available else state)
+        )
+        self._backend_statuses[backend] = current.model_copy(
+            update={
+                "runtime_apis": updated_apis,
+                "available": any_available,
+                "reason_code": None if any_available else (reason_code or current.reason_code),
+                "accelerator": str(capability_values.get("accelerator"))
+                if api_available and capability_values.get("accelerator")
+                else current.accelerator,
+                "device_name": str(capability_values.get("device_name"))
+                if api_available and capability_values.get("device_name")
+                else current.device_name,
+                "devices": devices,
+                "native_compilers": compilers,
+                "discovery_state": aggregate_state,
+                "discovery_source": source or current.discovery_source,
+                "last_checked_at": checked_at,
+            }
+        )
         self._api_statuses[(backend, api)] = updated_api
         if state in {
             RuntimeDiscoveryState.VERIFIED,
@@ -516,21 +603,49 @@ class RuntimeController:
     ) -> tuple[bool, str | None, dict[str, object]]:
         installed, _version = self._installed_package(backend)
         if not installed:
-            LOGGER.info("backend_probe requested=%s api=%s duration_ms=0 outcome=dependency_missing skipped=true", backend.value, api.value)
+            LOGGER.info(
+                "backend_probe requested=%s api=%s duration_ms=0 outcome=dependency_missing skipped=true",
+                backend.value,
+                api.value,
+            )
             return False, "dependency_missing", {}
         started = time.perf_counter()
         capabilities: dict[str, object] = {}
         try:
             result = self._run_probe(backend, api)
             capabilities = self._parse_probe_output(result)
-            expected_backend = keras_backend_value(backend) if api is RuntimeApi.KERAS else backend.value
-            available = bool(result.returncode == 0 and capabilities.get("backend") == expected_backend and capabilities.get("available", False))
-            reason = None if available else str(capabilities.get("reason_code") or self._reason_code(result))
+            expected_backend = (
+                keras_backend_value(backend) if api is RuntimeApi.KERAS else backend.value
+            )
+            available = bool(
+                result.returncode == 0
+                and capabilities.get("backend") == expected_backend
+                and capabilities.get("available", False)
+            )
+            reason = (
+                None
+                if available
+                else str(capabilities.get("reason_code") or self._reason_code(result))
+            )
         except subprocess.TimeoutExpired as exc:
-            available, reason, capabilities = False, "probe_timeout", cast(dict[str, object], {"message": str(exc)})
+            available, reason, capabilities = (
+                False,
+                "probe_timeout",
+                cast(dict[str, object], {"message": str(exc)}),
+            )
         except (OSError, subprocess.SubprocessError) as exc:
-            available, reason, capabilities = False, "worker_failed", cast(dict[str, object], {"message": str(exc)})
-        LOGGER.info("backend_probe requested=%s api=%s duration_ms=%s outcome=%s", backend.value, api.value, round((time.perf_counter() - started) * 1000, 1), "available" if available else reason)
+            available, reason, capabilities = (
+                False,
+                "worker_failed",
+                cast(dict[str, object], {"message": str(exc)}),
+            )
+        LOGGER.info(
+            "backend_probe requested=%s api=%s duration_ms=%s outcome=%s",
+            backend.value,
+            api.value,
+            round((time.perf_counter() - started) * 1000, 1),
+            "available" if available else reason,
+        )
         return available, reason, capabilities
 
     # -------------------------------------------------------------------------
@@ -638,7 +753,9 @@ class RuntimeController:
                     id=api,
                     available=result[0],
                     reason_code=None if result[0] else result[1],
-                    state=RuntimeDiscoveryState.VERIFIED if result[0] else RuntimeDiscoveryState.UNAVAILABLE,
+                    state=RuntimeDiscoveryState.VERIFIED
+                    if result[0]
+                    else RuntimeDiscoveryState.UNAVAILABLE,
                     source="live",
                     checked_at=utc_now(),
                 )
@@ -657,7 +774,9 @@ class RuntimeController:
                 devices=devices,
                 runtime_apis=runtime_api_statuses,
                 native_compilers=native_compilers,
-                discovery_state=RuntimeDiscoveryState.VERIFIED if any(result[0] for result in api_results.values()) else RuntimeDiscoveryState.UNAVAILABLE,
+                discovery_state=RuntimeDiscoveryState.VERIFIED
+                if any(result[0] for result in api_results.values())
+                else RuntimeDiscoveryState.UNAVAILABLE,
                 discovery_source="live",
                 last_checked_at=utc_now(),
             )
@@ -670,7 +789,9 @@ class RuntimeController:
                 for backend, status in status_objects.items()
                 for api_status in status.runtime_apis
             )
-            self._write_discovery_snapshot(fingerprint, fingerprint_inputs, dict(self._backend_statuses))
+            self._write_discovery_snapshot(
+                fingerprint, fingerprint_inputs, dict(self._backend_statuses)
+            )
         LOGGER.info(
             "runtime_discovery source=live duration_ms=%s",
             round((time.perf_counter() - discovery_started) * 1000, 1),
@@ -927,7 +1048,9 @@ class RuntimeController:
                 "graph": graph.model_dump(mode="json"),
             }
             if compilation_catalog is not None:
-                operation_payload["compilation_catalog"] = compilation_catalog.model_dump(mode="json")
+                operation_payload["compilation_catalog"] = compilation_catalog.model_dump(
+                    mode="json"
+                )
             operation_payload["project_id"] = str(request.operation.project_id)
             if isinstance(request.operation, ModelExportOperation):
                 operation_payload["format"] = request.operation.format.value
@@ -971,7 +1094,13 @@ class RuntimeController:
                 daemon=True,
             )
             record.monitor = monitor
-            LOGGER.info("job started id=%s operation=%s device=%s pid=%s", job_id, operation.value, lease_key, record.pid)
+            LOGGER.info(
+                "job started id=%s operation=%s device=%s pid=%s",
+                job_id,
+                operation.value,
+                lease_key,
+                record.pid,
+            )
             monitor.start()
             return self._response(record)
 
@@ -1109,14 +1238,8 @@ class RuntimeController:
         needs_discovery = (
             api_status is None
             or api_status.state is RuntimeDiscoveryState.CHECKING
-            or (
-                api_status.state is RuntimeDiscoveryState.UNCHECKED
-                and not api_status.available
-            )
-            or (
-                api_status.source == "snapshot"
-                and key not in self._validated_discovery_keys
-            )
+            or (api_status.state is RuntimeDiscoveryState.UNCHECKED and not api_status.available)
+            or (api_status.source == "snapshot" and key not in self._validated_discovery_keys)
         )
         if needs_discovery:
             current = self.request_discovery(worker.backend, worker.api)
@@ -1175,7 +1298,9 @@ class RuntimeController:
         if capability is None or capability.available:
             return
         backend_configuration = getattr(graph.model_configuration.native, worker.backend.value)
-        enabled_parameter = "jit_compile" if worker.backend is ExecutionBackend.TENSORFLOW else "enabled"
+        enabled_parameter = (
+            "jit_compile" if worker.backend is ExecutionBackend.TENSORFLOW else "enabled"
+        )
         if not bool(backend_configuration.compiler.parameters.get(enabled_parameter, False)):
             return
         raise RuntimeControllerError(
@@ -1226,7 +1351,9 @@ class RuntimeController:
 
     # -------------------------------------------------------------------------
     @staticmethod
-    def _drain_worker_log(process: subprocess.Popen[bytes], path: Path, limit: int = 64_000) -> None:
+    def _drain_worker_log(
+        process: subprocess.Popen[bytes], path: Path, limit: int = 64_000
+    ) -> None:
         stream = process.stdout
         if stream is None:
             return
@@ -1254,7 +1381,9 @@ class RuntimeController:
         if drainer is not None:
             drainer.join(timeout=2)
             if drainer.is_alive():
-                LOGGER.warning("ML worker log stream did not close after worker exit pid=%s", process.pid)
+                LOGGER.warning(
+                    "ML worker log stream did not close after worker exit pid=%s", process.pid
+                )
 
     # -------------------------------------------------------------------------
     def _monitor_job(self, record: _JobRecord) -> None:
@@ -1355,10 +1484,24 @@ class RuntimeController:
                             or "ML worker failed",
                         )
             record.stderr_tail = self._tail_log(record.job_dir / "worker.log")
-            log_level = logging.ERROR if record.state is JobState.FAILED else (
-                logging.WARNING if record.error and record.error.code == "worker_timeout" else logging.INFO
+            log_level = (
+                logging.ERROR
+                if record.state is JobState.FAILED
+                else (
+                    logging.WARNING
+                    if record.error and record.error.code == "worker_timeout"
+                    else logging.INFO
+                )
             )
-            LOGGER.log(log_level, "job finished id=%s operation=%s state=%s exit_code=%s error=%s", record.job_id, record.operation.value, record.state.value, record.exit_code, record.error.code if record.error else None)
+            LOGGER.log(
+                log_level,
+                "job finished id=%s operation=%s state=%s exit_code=%s error=%s",
+                record.job_id,
+                record.operation.value,
+                record.state.value,
+                record.exit_code,
+                record.error.code if record.error else None,
+            )
             self._leases.pop(record.device.lease_key, None)
             self._trim_history()
         self._remove_job_workspace(record.job_dir)
@@ -1659,22 +1802,30 @@ class RuntimeController:
                 return False
         session_id = (record.result or {}).get("session_id")
         if not isinstance(session_id, str) or not session_id.isalnum():
-            record.error = JobError(code="inspection_missing", message="Inspection worker returned no session")
+            record.error = JobError(
+                code="inspection_missing", message="Inspection worker returned no session"
+            )
             return False
         source = (record.job_dir / "inspection" / session_id).resolve()
         if not source.is_dir() or source.parent != (record.job_dir / "inspection").resolve():
-            record.error = JobError(code="inspection_path_invalid", message="Inspection session path is invalid")
+            record.error = JobError(
+                code="inspection_path_invalid", message="Inspection session path is invalid"
+            )
             return False
         destination = (self._inspection_root / session_id).resolve()
         if destination.parent != self._inspection_root.resolve():
-            record.error = JobError(code="inspection_path_invalid", message="Inspection session path is invalid")
+            record.error = JobError(
+                code="inspection_path_invalid", message="Inspection session path is invalid"
+            )
             return False
         try:
             os.replace(source, destination)
         except OSError as exc:
             record.error = JobError(code="inspection_publish_failed", message=str(exc))
             return False
-        record.result = {key: value for key, value in (record.result or {}).items() if key != "inspection_path"}
+        record.result = {
+            key: value for key, value in (record.result or {}).items() if key != "inspection_path"
+        }
         return True
 
     # -------------------------------------------------------------------------
@@ -1696,15 +1847,15 @@ class RuntimeController:
         environment = os.environ.copy()
         environment.pop("KERAS_BACKEND", None)
         command = [
-                sys.executable,
-                "-m",
-                "models.ml_worker",
-                "--probe",
-                "--backend",
-                backend.value,
-                "--api",
-                api.value,
-            ]
+            sys.executable,
+            "-m",
+            "models.ml_worker",
+            "--probe",
+            "--backend",
+            backend.value,
+            "--api",
+            api.value,
+        ]
         key = (backend, api)
         with self._lock:
             if self._shutting_down:
@@ -1722,13 +1873,20 @@ class RuntimeController:
             )
             self._probe_processes[key] = process
         try:
-            stdout, stderr = process.communicate(timeout=self._settings.runtime_discovery_timeout_seconds)
+            stdout, stderr = process.communicate(
+                timeout=self._settings.runtime_discovery_timeout_seconds
+            )
             return subprocess.CompletedProcess(command, process.returncode or 0, stdout, stderr)
         except subprocess.TimeoutExpired as exc:
             terminate_process_tree(process.pid, force=True)
             with suppress(Exception):
                 process.wait(timeout=2)
-            raise subprocess.TimeoutExpired(command, self._settings.runtime_discovery_timeout_seconds, output=exc.output, stderr=exc.stderr) from exc
+            raise subprocess.TimeoutExpired(
+                command,
+                self._settings.runtime_discovery_timeout_seconds,
+                output=exc.output,
+                stderr=exc.stderr,
+            ) from exc
         finally:
             with self._lock:
                 if self._probe_processes.get(key) is process:

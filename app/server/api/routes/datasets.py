@@ -21,6 +21,7 @@ from services.dataset_service import DatasetDefinitionInvalidError, DatasetServi
 
 router = APIRouter(prefix="/api/datasets", tags=["datasets"])
 
+
 ###############################################################################
 @router.post("/inspect", response_model=DatasetInspection)
 def inspect_dataset(
@@ -30,7 +31,10 @@ def inspect_dataset(
     try:
         return service.inspect(payload)
     except DatasetInspectionError as exc:
-        raise HTTPException(status_code=422, detail={"code": "inspection_failed", "message": str(exc)}) from exc
+        raise HTTPException(
+            status_code=422, detail={"code": "inspection_failed", "message": str(exc)}
+        ) from exc
+
 
 ###############################################################################
 @router.post("/validate", response_model=DatasetValidationResult)
@@ -39,6 +43,7 @@ def validate_dataset(
     service: DatasetService = Depends(get_dataset_service),
 ) -> DatasetValidationResult:
     return service.validate(payload)
+
 
 ###############################################################################
 @router.post("/{dataset_id}/validate", response_model=DatasetDocument)
@@ -51,10 +56,12 @@ def revalidate_dataset(
         raise HTTPException(status_code=404, detail="Dataset not found")
     return dataset
 
+
 ###############################################################################
 @router.get("", response_model=DatasetListResponse)
 def list_datasets(service: DatasetService = Depends(get_dataset_service)) -> DatasetListResponse:
     return service.list()
+
 
 ###############################################################################
 @router.post("", response_model=DatasetDocument, status_code=status.HTTP_201_CREATED)
@@ -67,8 +74,12 @@ def create_dataset(
     except DatasetDefinitionInvalidError as exc:
         raise HTTPException(
             status_code=422,
-            detail={"code": "dataset_definition_invalid", "validation": exc.result.model_dump(mode="json")},
+            detail={
+                "code": "dataset_definition_invalid",
+                "validation": exc.result.model_dump(mode="json"),
+            },
         ) from exc
+
 
 ###############################################################################
 @router.get("/{dataset_id}", response_model=DatasetDocument)
@@ -80,6 +91,7 @@ def get_dataset(
     if dataset is None:
         raise HTTPException(status_code=404, detail="Dataset not found")
     return dataset
+
 
 ###############################################################################
 @router.put("/{dataset_id}", response_model=DatasetDocument)
@@ -95,11 +107,15 @@ def update_dataset(
     except DatasetDefinitionInvalidError as exc:
         raise HTTPException(
             status_code=422,
-            detail={"code": "dataset_definition_invalid", "validation": exc.result.model_dump(mode="json")},
+            detail={
+                "code": "dataset_definition_invalid",
+                "validation": exc.result.model_dump(mode="json"),
+            },
         ) from exc
     if dataset is None:
         raise HTTPException(status_code=404, detail="Dataset not found")
     return dataset
+
 
 ###############################################################################
 @router.delete("/{dataset_id}", status_code=status.HTTP_204_NO_CONTENT)

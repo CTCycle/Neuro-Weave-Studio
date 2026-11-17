@@ -30,6 +30,7 @@ from repositories.types import UTCDateTime
 _EXECUTION_BACKEND_SQL_VALUES = ", ".join(repr(item.value) for item in ExecutionBackend)
 _VALIDATION_STATUS_SQL_VALUES = ", ".join(repr(item.value) for item in ValidationStatus)
 
+
 ###############################################################################
 class ProjectRecord(Base):
     __tablename__ = "projects"
@@ -92,6 +93,7 @@ class ProjectRecord(Base):
         Index("ix_projects_updated_at", "updated_at"),
     )
 
+
 ###############################################################################
 class ApplicationSettingsRecord(Base):
     """One validated runtime-settings document owned by this database."""
@@ -108,6 +110,7 @@ class ApplicationSettingsRecord(Base):
         CheckConstraint("schema_version = 1", name="ck_application_settings_schema"),
     )
 
+
 ###############################################################################
 class ProjectGraphSettingsRecord(Base):
     __tablename__ = "project_graph_settings"
@@ -115,9 +118,7 @@ class ProjectGraphSettingsRecord(Base):
     project_id: Mapped[str] = mapped_column(
         ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True
     )
-    output_bindings_json: Mapped[list[object]] = mapped_column(
-        JSON, nullable=False, default=list
-    )
+    output_bindings_json: Mapped[list[object]] = mapped_column(JSON, nullable=False, default=list)
     model_configuration_json: Mapped[dict[str, object]] = mapped_column(
         JSON, nullable=False, default=dict
     )
@@ -142,6 +143,7 @@ class ProjectGraphSettingsRecord(Base):
     )
 
     project: Mapped[ProjectRecord] = relationship(back_populates="graph_settings")
+
 
 ###############################################################################
 class ProjectNodeRecord(Base):
@@ -183,6 +185,7 @@ class ProjectNodeRecord(Base):
         Index("ix_project_nodes_definition", "definition_id", "definition_version"),
     )
 
+
 ###############################################################################
 class ProjectEdgeRecord(Base):
     __tablename__ = "project_edges"
@@ -221,6 +224,7 @@ class ProjectEdgeRecord(Base):
         Index("ix_project_edges_target", "project_id", "target_node_id"),
     )
 
+
 ###############################################################################
 class ProjectRevisionRecord(Base):
     __tablename__ = "project_revisions"
@@ -239,6 +243,7 @@ class ProjectRevisionRecord(Base):
         CheckConstraint("revision >= 1", name="ck_project_revisions_revision"),
         Index("ix_project_revisions_project_created", "project_id", "created_at"),
     )
+
 
 ###############################################################################
 class GeneratedCodeSnapshotRecord(Base):
@@ -262,6 +267,7 @@ class GeneratedCodeSnapshotRecord(Base):
         Index("ix_generated_code_snapshots_project", "project_id", "revision"),
     )
 
+
 ###############################################################################
 class CustomMetricDefinitionRecord(Base):
     """Installation-wide user metric/loss definitions."""
@@ -275,16 +281,16 @@ class CustomMetricDefinitionRecord(Base):
     description: Mapped[str] = mapped_column(Text, nullable=False)
     formula_latex: Mapped[str] = mapped_column(Text, nullable=False)
     expression_json: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False)
-    capabilities_json: Mapped[dict[str, object]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    capabilities_json: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
 
     __table_args__ = (
         CheckConstraint("kind IN ('metric', 'loss')", name="ck_custom_metric_definitions_kind"),
         CheckConstraint("length(trim(label)) > 0", name="ck_custom_metric_definitions_label"),
-        CheckConstraint("length(trim(formula_latex)) > 0", name="ck_custom_metric_definitions_formula"),
+        CheckConstraint(
+            "length(trim(formula_latex)) > 0", name="ck_custom_metric_definitions_formula"
+        ),
         UniqueConstraint(
             "kind",
             "normalized_label",

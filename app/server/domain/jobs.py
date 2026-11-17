@@ -21,6 +21,7 @@ class JobOperation(StrEnum):
     TENSOR_INSPECTION = "tensor_inspection"
     MODEL_EXPORT = "model_export"
 
+
 ###############################################################################
 class JobState(StrEnum):
     STARTING = "starting"
@@ -31,6 +32,7 @@ class JobState(StrEnum):
     TERMINATED = "terminated"
     FAILED = "failed"
 
+
 ###############################################################################
 class SmokeInferenceOperation(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -38,6 +40,7 @@ class SmokeInferenceOperation(BaseModel):
     type: Literal[JobOperation.SMOKE_INFERENCE] = JobOperation.SMOKE_INFERENCE
     project_id: UUID
     graph: ModelGraph
+
 
 ###############################################################################
 class TensorInspectionOperation(BaseModel):
@@ -47,6 +50,7 @@ class TensorInspectionOperation(BaseModel):
     project_id: UUID
     project_revision: int = Field(ge=1)
     seed: int = Field(default=42, ge=0, le=2_147_483_647)
+
 
 ###############################################################################
 class ModelExportOperation(BaseModel):
@@ -65,6 +69,7 @@ JobOperationRequest = Annotated[
     Field(discriminator="type"),
 ]
 
+
 ###############################################################################
 class JobSubmitRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -72,11 +77,13 @@ class JobSubmitRequest(BaseModel):
     operation: JobOperationRequest
     worker: WorkerConfiguration
 
+
 ###############################################################################
 class JobProgress(BaseModel):
     phase: str = "queued"
     message: str = "Worker is starting"
     percent: int | None = Field(default=None, ge=0, le=100)
+
 
 ###############################################################################
 class JobDiagnostics(BaseModel):
@@ -87,11 +94,13 @@ class JobDiagnostics(BaseModel):
     device_used_bytes: int | None = Field(default=None, ge=0)
     device_total_bytes: int | None = Field(default=None, ge=0)
 
+
 ###############################################################################
 class JobError(BaseModel):
     code: str
     message: str
     details: dict[str, Any] = Field(default_factory=dict)
+
 
 ###############################################################################
 class JobResponse(BaseModel):

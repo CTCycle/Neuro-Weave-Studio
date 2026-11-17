@@ -13,7 +13,6 @@ from domain.graph import ModelGraph
 
 ###############################################################################
 class SourceExporter(ABC):
-
     # -------------------------------------------------------------------------
     @abstractmethod
     def generate(

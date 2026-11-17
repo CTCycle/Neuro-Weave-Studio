@@ -19,7 +19,6 @@ from repositories.models import (
 
 ###############################################################################
 class MetricRepository:
-
     # -------------------------------------------------------------------------
     def __init__(self, session: Session) -> None:
         self._session = session
@@ -53,14 +52,23 @@ class MetricRepository:
     # -------------------------------------------------------------------------
     def referencing_projects(self, metric_id: str) -> list[MetricUsage]:
         rows = self._session.execute(
-            select(ProjectRecord.id, ProjectRecord.name, ProjectGraphSettingsRecord.model_configuration_json)
-            .join(ProjectGraphSettingsRecord, ProjectGraphSettingsRecord.project_id == ProjectRecord.id)
+            select(
+                ProjectRecord.id,
+                ProjectRecord.name,
+                ProjectGraphSettingsRecord.model_configuration_json,
+            ).join(
+                ProjectGraphSettingsRecord,
+                ProjectGraphSettingsRecord.project_id == ProjectRecord.id,
+            )
         ).all()
         result: list[MetricUsage] = []
         for project_id, project_name, configuration in rows:
             if _configuration_references(configuration, metric_id):
-                result.append(MetricUsage(project_id=UUID(str(project_id)), project_name=str(project_name)))
+                result.append(
+                    MetricUsage(project_id=UUID(str(project_id)), project_name=str(project_name))
+                )
         return result
+
 
 ###############################################################################
 def _configuration_references(configuration: object, metric_id: str) -> bool:
@@ -89,15 +97,13 @@ def _configuration_references(configuration: object, metric_id: str) -> bool:
                         return True
     return False
 
+
 ###############################################################################
 def _contains_metric_id(value: object, metric_id: str) -> bool:
     if isinstance(value, str):
         return value == metric_id
     if isinstance(value, list):
-        return any(
-            _contains_metric_id(item, metric_id)
-            for item in cast(list[object], value)
-        )
+        return any(_contains_metric_id(item, metric_id) for item in cast(list[object], value))
     if isinstance(value, dict):
         return any(
             _contains_metric_id(item, metric_id)

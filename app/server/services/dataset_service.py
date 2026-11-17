@@ -50,15 +50,14 @@ from services.dataset_inspection_service import DatasetInspectionError, DatasetI
 
 ###############################################################################
 class DatasetDefinitionInvalidError(ValueError):
-
     # -------------------------------------------------------------------------
     def __init__(self, result: DatasetValidationResult) -> None:
         self.result = result
         super().__init__("Dataset definition is invalid")
 
+
 ###############################################################################
 class DatasetService:
-
     # -------------------------------------------------------------------------
     def __init__(
         self,
@@ -82,7 +81,9 @@ class DatasetService:
                 DatasetInspectionRequest(dataset_type=payload.dataset_type, sources=payload.sources)
             )
         except DatasetInspectionError as exc:
-            errors.append(DatasetValidationFinding(code="source_inspection_failed", message=str(exc)))
+            errors.append(
+                DatasetValidationFinding(code="source_inspection_failed", message=str(exc))
+            )
             return self._validation_result(now, None, 0, 0, errors, warnings)
 
         errors.extend(self._validate_layout(payload))
@@ -172,7 +173,10 @@ class DatasetService:
                     DatasetValidationFinding(
                         code="dataset_type_immutable",
                         message="Dataset type cannot change after registration; register a new dataset instead",
-                        details={"registered": registered_type, "requested": payload.dataset_type.value},
+                        details={
+                            "registered": registered_type,
+                            "requested": payload.dataset_type.value,
+                        },
                     ),
                 ],
                 result.validation.warnings,
@@ -231,7 +235,9 @@ class DatasetService:
             return self._document(record)
 
     # -------------------------------------------------------------------------
-    def _validate_layout(self, payload: DatasetDefinitionMutation) -> list[DatasetValidationFinding]:
+    def _validate_layout(
+        self, payload: DatasetDefinitionMutation
+    ) -> list[DatasetValidationFinding]:
         errors: list[DatasetValidationFinding] = []
         tables = [source for source in payload.sources if isinstance(source, TableSource)]
         images = [source for source in payload.sources if isinstance(source, ImageFolderSource)]
@@ -242,8 +248,13 @@ class DatasetService:
             DatasetType.TIME_SERIES: len(tables) == 1 and len(payload.sources) == 1,
             DatasetType.ARRAY: bool(arrays) and len(arrays) == len(payload.sources),
             DatasetType.TEXT: len(payload.sources) == 1 and len(tables) + len(texts) == 1,
-            DatasetType.IMAGES: len(images) == 1 and len(payload.sources) in {1, 2} and len(arrays) + len(texts) == 0 and len(tables) == len(payload.sources) - 1,
-            DatasetType.COMPOSED: len(payload.sources) == 2 and len(tables) == 1 and len(images) + len(texts) == 1,
+            DatasetType.IMAGES: len(images) == 1
+            and len(payload.sources) in {1, 2}
+            and len(arrays) + len(texts) == 0
+            and len(tables) == len(payload.sources) - 1,
+            DatasetType.COMPOSED: len(payload.sources) == 2
+            and len(tables) == 1
+            and len(images) + len(texts) == 1,
         }[payload.dataset_type]
         if not expected:
             errors.append(
@@ -252,7 +263,10 @@ class DatasetService:
                     message=f"Source layout is not supported for dataset type '{payload.dataset_type.value}'",
                 )
             )
-        if payload.dataset_type is not DatasetType.TIME_SERIES and payload.sequence_definition is not None:
+        if (
+            payload.dataset_type is not DatasetType.TIME_SERIES
+            and payload.sequence_definition is not None
+        ):
             errors.append(
                 DatasetValidationFinding(
                     code="unexpected_sequence_definition",
@@ -266,7 +280,9 @@ class DatasetService:
             errors.append(
                 DatasetValidationFinding(
                     code="invalid_relationship_count",
-                    message="This source layout requires exactly one file-to-table relationship" if needs_relationship else "This source layout does not use a relationship",
+                    message="This source layout requires exactly one file-to-table relationship"
+                    if needs_relationship
+                    else "This source layout does not use a relationship",
                 )
             )
         return errors
@@ -319,7 +335,11 @@ class DatasetService:
         sources = {source.id: source for source in payload.sources}
         inspected = {item.source_id: item for item in inspection.sources}
         if not payload.input_definition.bindings:
-            errors.append(DatasetValidationFinding(code="missing_inputs", message="Define at least one model input"))
+            errors.append(
+                DatasetValidationFinding(
+                    code="missing_inputs", message="Define at least one model input"
+                )
+            )
 
         assigned: dict[tuple[str, str], str] = {}
         for role, definition in (
@@ -346,8 +366,12 @@ class DatasetService:
                     if previous is not None:
                         errors.append(
                             DatasetValidationFinding(
-                                code="conflicting_assignment" if previous != role else "duplicate_assignment",
-                                message=f"'{key}' is assigned as both {previous} and {role}" if previous != role else f"'{key}' is assigned more than once as {role}",
+                                code="conflicting_assignment"
+                                if previous != role
+                                else "duplicate_assignment",
+                                message=f"'{key}' is assigned as both {previous} and {role}"
+                                if previous != role
+                                else f"'{key}' is assigned more than once as {role}",
                                 source_id=binding.source_id,
                             )
                         )
@@ -358,11 +382,15 @@ class DatasetService:
         if payload.sequence_definition is not None and payload.sources:
             table_id = payload.sources[0].id
             if payload.sequence_definition.timestamp_column:
-                structural.append((table_id, payload.sequence_definition.timestamp_column, "timestamp"))
+                structural.append(
+                    (table_id, payload.sequence_definition.timestamp_column, "timestamp")
+                )
             if payload.sequence_definition.group_column:
                 structural.append((table_id, payload.sequence_definition.group_column, "group"))
         for relationship in payload.relationships:
-            structural.append((relationship.table_source_id, relationship.table_key_column, "relationship key"))
+            structural.append(
+                (relationship.table_source_id, relationship.table_key_column, "relationship key")
+            )
         structural_columns = [(source_id, column) for source_id, column, _role in structural]
         if len(structural_columns) != len(set(structural_columns)):
             errors.append(
@@ -373,7 +401,9 @@ class DatasetService:
             )
         for source_id, column, role in structural:
             table = inspected.get(source_id)
-            if not isinstance(table, TableInspection) or column not in {item.name for item in table.columns}:
+            if not isinstance(table, TableInspection) or column not in {
+                item.name for item in table.columns
+            }:
                 errors.append(
                     DatasetValidationFinding(
                         code="missing_structural_column",
@@ -402,38 +432,92 @@ class DatasetService:
     ) -> list[str]:
         if isinstance(binding, ColumnBinding):
             if not isinstance(source_inspection, TableInspection):
-                errors.append(DatasetValidationFinding(code="invalid_binding_type", message=f"Column {role}s require a table source", source_id=binding.source_id))
+                errors.append(
+                    DatasetValidationFinding(
+                        code="invalid_binding_type",
+                        message=f"Column {role}s require a table source",
+                        source_id=binding.source_id,
+                    )
+                )
                 return []
             available = {item.name for item in source_inspection.columns}
             missing = [column for column in binding.columns if column not in available]
             if missing:
-                errors.append(DatasetValidationFinding(code="missing_columns", message=f"Columns do not exist: {', '.join(missing)}", source_id=binding.source_id))
+                errors.append(
+                    DatasetValidationFinding(
+                        code="missing_columns",
+                        message=f"Columns do not exist: {', '.join(missing)}",
+                        source_id=binding.source_id,
+                    )
+                )
             return binding.columns
         if isinstance(binding, ArrayBinding):
             if not isinstance(source_inspection, ArrayInspection):
-                errors.append(DatasetValidationFinding(code="invalid_binding_type", message=f"Array {role}s require an array source", source_id=binding.source_id))
+                errors.append(
+                    DatasetValidationFinding(
+                        code="invalid_binding_type",
+                        message=f"Array {role}s require an array source",
+                        source_id=binding.source_id,
+                    )
+                )
                 return []
             available = {item.key for item in source_inspection.arrays}
             missing = [key for key in binding.keys if key not in available]
             if missing:
-                errors.append(DatasetValidationFinding(code="missing_arrays", message=f"Arrays do not exist: {', '.join(missing)}", source_id=binding.source_id))
+                errors.append(
+                    DatasetValidationFinding(
+                        code="missing_arrays",
+                        message=f"Arrays do not exist: {', '.join(missing)}",
+                        source_id=binding.source_id,
+                    )
+                )
             return binding.keys
         if isinstance(binding, ImageBinding):
             if role != "input":
-                errors.append(DatasetValidationFinding(code="invalid_image_role", message="Image samples can only be model inputs", source_id=binding.source_id))
+                errors.append(
+                    DatasetValidationFinding(
+                        code="invalid_image_role",
+                        message="Image samples can only be model inputs",
+                        source_id=binding.source_id,
+                    )
+                )
             elif not isinstance(source_inspection, ImageFolderInspection):
-                errors.append(DatasetValidationFinding(code="invalid_binding_type", message="Image inputs require an image-folder source", source_id=binding.source_id))
+                errors.append(
+                    DatasetValidationFinding(
+                        code="invalid_binding_type",
+                        message="Image inputs require an image-folder source",
+                        source_id=binding.source_id,
+                    )
+                )
         if isinstance(binding, TextBinding):
             if role != "input":
-                errors.append(DatasetValidationFinding(code="invalid_text_role", message="Text samples can only be model inputs", source_id=binding.source_id))
+                errors.append(
+                    DatasetValidationFinding(
+                        code="invalid_text_role",
+                        message="Text samples can only be model inputs",
+                        source_id=binding.source_id,
+                    )
+                )
             elif not isinstance(source_inspection, TextInspection):
-                errors.append(DatasetValidationFinding(code="invalid_binding_type", message="Text-file inputs require a text source", source_id=binding.source_id))
+                errors.append(
+                    DatasetValidationFinding(
+                        code="invalid_binding_type",
+                        message="Text-file inputs require a text source",
+                        source_id=binding.source_id,
+                    )
+                )
         if isinstance(binding, FolderLabelBinding) and (
             role != "output"
             or not isinstance(source_inspection, ImageFolderInspection)
             or not source_inspection.class_names
         ):
-            errors.append(DatasetValidationFinding(code="invalid_folder_labels", message="Folder labels require a labeled image-folder output", source_id=binding.source_id))
+            errors.append(
+                DatasetValidationFinding(
+                    code="invalid_folder_labels",
+                    message="Folder labels require a labeled image-folder output",
+                    source_id=binding.source_id,
+                )
+            )
         return [binding.type]
 
     # -------------------------------------------------------------------------
@@ -448,23 +532,55 @@ class DatasetService:
             sources = {source.id: source for source in payload.sources}
             file_source = sources.get(relationship.file_source_id)
             table_source = sources.get(relationship.table_source_id)
-            if not isinstance(file_source, (ImageFolderSource, TextSource)) or not isinstance(table_source, TableSource):
-                errors.append(DatasetValidationFinding(code="invalid_relationship_sources", message="Relationship must connect an image/text file source to a table source"))
+            if not isinstance(file_source, (ImageFolderSource, TextSource)) or not isinstance(
+                table_source, TableSource
+            ):
+                errors.append(
+                    DatasetValidationFinding(
+                        code="invalid_relationship_sources",
+                        message="Relationship must connect an image/text file source to a table source",
+                    )
+                )
                 return 0
             try:
                 file_keys = self._inspector.file_keys(file_source, relationship.file_key)
-                table_keys, duplicates = self._inspector.table_identifiers(table_source, relationship.table_key_column, relationship.file_key)
+                table_keys, duplicates = self._inspector.table_identifiers(
+                    table_source, relationship.table_key_column, relationship.file_key
+                )
             except DatasetInspectionError as exc:
-                errors.append(DatasetValidationFinding(code="relationship_inspection_failed", message=str(exc)))
+                errors.append(
+                    DatasetValidationFinding(
+                        code="relationship_inspection_failed", message=str(exc)
+                    )
+                )
                 return 0
             if duplicates:
-                errors.append(DatasetValidationFinding(code="duplicate_table_identifiers", message="Table identifier values must be unique", source_id=table_source.id, details={"examples": duplicates}))
+                errors.append(
+                    DatasetValidationFinding(
+                        code="duplicate_table_identifiers",
+                        message="Table identifier values must be unique",
+                        source_id=table_source.id,
+                        details={"examples": duplicates},
+                    )
+                )
             missing_table = sorted(file_keys - table_keys)[:10]
             missing_files = sorted(table_keys - file_keys)[:10]
             if missing_table:
-                errors.append(DatasetValidationFinding(code="files_without_rows", message=f"{len(file_keys - table_keys)} files have no matching table row", details={"examples": missing_table}))
+                errors.append(
+                    DatasetValidationFinding(
+                        code="files_without_rows",
+                        message=f"{len(file_keys - table_keys)} files have no matching table row",
+                        details={"examples": missing_table},
+                    )
+                )
             if missing_files:
-                errors.append(DatasetValidationFinding(code="rows_without_files", message=f"{len(table_keys - file_keys)} table rows have no matching file", details={"examples": missing_files}))
+                errors.append(
+                    DatasetValidationFinding(
+                        code="rows_without_files",
+                        message=f"{len(table_keys - file_keys)} table rows have no matching file",
+                        details={"examples": missing_files},
+                    )
+                )
             return len(file_keys & table_keys)
 
         selected_arrays: list[int] = []
@@ -479,10 +595,19 @@ class DatasetService:
                     continue
                 source = inspections.get(binding.source_id)
                 if isinstance(source, ArrayInspection):
-                    sizes = {item.shape[0] for item in source.arrays if item.key in binding.keys and item.shape}
+                    sizes = {
+                        item.shape[0]
+                        for item in source.arrays
+                        if item.key in binding.keys and item.shape
+                    }
                     selected_arrays.extend(sizes)
         if selected_arrays and len(set(selected_arrays)) > 1:
-            errors.append(DatasetValidationFinding(code="array_sample_mismatch", message="Selected arrays do not share the same leading sample dimension"))
+            errors.append(
+                DatasetValidationFinding(
+                    code="array_sample_mismatch",
+                    message="Selected arrays do not share the same leading sample dimension",
+                )
+            )
             return min(selected_arrays)
         return selected_arrays[0] if selected_arrays else inspection.sample_count
 
@@ -498,10 +623,20 @@ class DatasetService:
             return sample_count
         if isinstance(subset, FirstNSamplesSubset):
             if subset.count > sample_count:
-                errors.append(DatasetValidationFinding(code="subset_out_of_bounds", message=f"First N cannot exceed {sample_count} available samples"))
+                errors.append(
+                    DatasetValidationFinding(
+                        code="subset_out_of_bounds",
+                        message=f"First N cannot exceed {sample_count} available samples",
+                    )
+                )
             return min(subset.count, sample_count)
         if subset.start >= sample_count or subset.end >= sample_count:
-            errors.append(DatasetValidationFinding(code="subset_out_of_bounds", message=f"Sample range must stay between 0 and {max(sample_count - 1, 0)}"))
+            errors.append(
+                DatasetValidationFinding(
+                    code="subset_out_of_bounds",
+                    message=f"Sample range must stay between 0 and {max(sample_count - 1, 0)}",
+                )
+            )
         return max(0, min(subset.end, sample_count - 1) - subset.start + 1)
 
     # -------------------------------------------------------------------------
@@ -538,7 +673,9 @@ class DatasetService:
             if not path.exists() or not os.access(path, os.R_OK):
                 unavailable.append(source.id)
         return DatasetAvailabilityState(
-            status=DatasetAvailability.UNAVAILABLE if unavailable else DatasetAvailability.AVAILABLE,
+            status=DatasetAvailability.UNAVAILABLE
+            if unavailable
+            else DatasetAvailability.AVAILABLE,
             unavailable_source_ids=unavailable,
         )
 
@@ -601,7 +738,9 @@ class DatasetService:
         parts: list[str] = []
         for binding in definition.bindings:
             if isinstance(binding, ColumnBinding):
-                parts.append(f"{len(binding.columns)} column{'s' if len(binding.columns) != 1 else ''}")
+                parts.append(
+                    f"{len(binding.columns)} column{'s' if len(binding.columns) != 1 else ''}"
+                )
             elif isinstance(binding, ArrayBinding):
                 parts.append(f"{len(binding.keys)} array{'s' if len(binding.keys) != 1 else ''}")
             elif isinstance(binding, ImageBinding):

@@ -15,6 +15,7 @@ class SymbolicDimension(BaseModel):
 
 Dimension = int | SymbolicDimension | None
 
+
 ###############################################################################
 class TensorSpec(BaseModel):
     shape: list[Dimension] = Field(default_factory=list)  # pyright: ignore[reportUnknownVariableType]

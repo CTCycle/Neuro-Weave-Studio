@@ -21,6 +21,7 @@ from repositories.session import RepositoryContext, create_repository_context
 
 LOGGER = logging.getLogger(__name__)
 
+
 ###############################################################################
 @dataclass(frozen=True, slots=True)
 class DatabaseStatus:
@@ -31,9 +32,11 @@ class DatabaseStatus:
     switching: bool
     message: str | None
 
+
 ###############################################################################
 class DatabaseSwitchBusyError(RuntimeError):
     pass
+
 
 ###############################################################################
 class DatabaseConfigurationService:
@@ -191,7 +194,9 @@ class DatabaseConfigurationService:
         apply_settings: Callable[[Settings], None],
     ) -> Settings:
         operation = asyncio.create_task(
-            self._activate(candidate, has_active_jobs=has_active_jobs, apply_settings=apply_settings)
+            self._activate(
+                candidate, has_active_jobs=has_active_jobs, apply_settings=apply_settings
+            )
         )
         try:
             return await asyncio.shield(operation)

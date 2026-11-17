@@ -19,9 +19,9 @@ from services.keras_import_service import KerasArchitectureImportError, parse_ke
 
 # Consolidated from test_custom_nodes.py
 
+
 ###############################################################################
 class _FakeResponse:
-
     # -------------------------------------------------------------------------
     def __init__(self, payload: dict[str, object]) -> None:
         self._payload = payload
@@ -58,12 +58,14 @@ def _fake_huggingface_urlopen(
 def _unavailable_huggingface_urlopen(*_args: object, **_kwargs: object) -> object:
     raise URLError("offline")
 
+
 ###############################################################################
 def _stub_huggingface(monkeypatch: pytest.MonkeyPatch, sha: str = "a" * 40) -> None:
     monkeypatch.setattr(
         "services.huggingface_repository_service.urlopen",
         partial(_fake_huggingface_urlopen, sha),
     )
+
 
 ###############################################################################
 def test_custom_node_lifecycle_versions_and_builtin_locking(client: httpx2.Client) -> None:
@@ -139,8 +141,11 @@ def test_custom_node_lifecycle_versions_and_builtin_locking(client: httpx2.Clien
     assert client.delete(f"/api/nodes/custom/{builtin['id']}").status_code == 403
     assert client.delete(f"/api/nodes/custom/{definition_id}").status_code == 204
 
+
 ###############################################################################
-def test_graph_template_nodes_validate_full_manifest_parameter_contract(client: httpx2.Client) -> None:
+def test_graph_template_nodes_validate_full_manifest_parameter_contract(
+    client: httpx2.Client,
+) -> None:
     created = client.post(
         "/api/nodes/custom",
         json={
@@ -177,7 +182,11 @@ def test_graph_template_nodes_validate_full_manifest_parameter_contract(client: 
                     {"template_port_id": "input", "component_id": "projection", "port_id": "input"}
                 ],
                 "output_bindings": [
-                    {"template_port_id": "output", "component_id": "activation", "port_id": "output"}
+                    {
+                        "template_port_id": "output",
+                        "component_id": "activation",
+                        "port_id": "output",
+                    }
                 ],
             },
         },
@@ -197,7 +206,11 @@ def test_graph_template_nodes_validate_full_manifest_parameter_contract(client: 
             "spec": {
                 "type": "graph_template",
                 "components": [
-                    {"id": "missing", "definition_id": "layer.does_not_exist", "parameters": dict[str, object]()}
+                    {
+                        "id": "missing",
+                        "definition_id": "layer.does_not_exist",
+                        "parameters": dict[str, object](),
+                    }
                 ],
             },
         },
@@ -212,7 +225,13 @@ def test_graph_template_nodes_validate_full_manifest_parameter_contract(client: 
             "description": "Uses a wrong parameter type.",
             "spec": {
                 "type": "graph_template",
-                "components": [{"id": "projection", "definition_id": "layer.dense", "parameters": {"units": "many"}}],
+                "components": [
+                    {
+                        "id": "projection",
+                        "definition_id": "layer.dense",
+                        "parameters": {"units": "many"},
+                    }
+                ],
             },
         },
     )
@@ -227,12 +246,17 @@ def test_graph_template_nodes_validate_full_manifest_parameter_contract(client: 
             "spec": {
                 "type": "graph_template",
                 "components": [
-                    {"id": "activation", "definition_id": "layer.activation", "parameters": {"activation": "not-real"}}
+                    {
+                        "id": "activation",
+                        "definition_id": "layer.activation",
+                        "parameters": {"activation": "not-real"},
+                    }
                 ],
             },
         },
     )
     assert invalid_option.status_code == 422
+
 
 ###############################################################################
 def test_repository_nodes_resolve_and_pin_public_hugging_face_reference(
@@ -282,6 +306,7 @@ def test_repository_nodes_resolve_and_pin_public_hugging_face_reference(
         item["display_name"] != "Invalid repository reference"
         for item in client.get("/api/nodes/custom").json()["definitions"]
     )
+
 
 ###############################################################################
 def test_repository_resolution_outage_is_service_unavailable_and_recovers(
@@ -340,6 +365,7 @@ def test_repository_resolution_outage_is_service_unavailable_and_recovers(
         for item in client.get("/api/nodes/custom").json()["definitions"]
     )
 
+
 ###############################################################################
 def test_repository_resolution_rejects_invalid_commit_response(
     client: httpx2.Client,
@@ -361,6 +387,7 @@ def test_repository_resolution_rejects_invalid_commit_response(
         },
     )
     assert response.status_code == 503
+
 
 ###############################################################################
 @pytest.mark.skipif(
@@ -418,7 +445,9 @@ def test_repository_node_live_round_trip_and_missing_reference(client: httpx2.Cl
     finally:
         assert client.delete(f"/api/nodes/custom/{definition['id']}").status_code == 204
 
+
 # Consolidated from test_keras_import_service.py
+
 
 ###############################################################################
 def keras_archive(document: dict[str, object]) -> bytes:
@@ -427,6 +456,7 @@ def keras_archive(document: dict[str, object]) -> bytes:
         archive.writestr("config.json", json.dumps(document))
         archive.writestr("metadata.json", json.dumps({"keras_version": "3"}))
     return buffer.getvalue()
+
 
 ###############################################################################
 def input_document(parameter_name: str, shape: list[object]) -> dict[str, object]:
@@ -448,6 +478,7 @@ def input_document(parameter_name: str, shape: list[object]) -> dict[str, object
             "output_layers": [["input", 0, 0]],
         },
     }
+
 
 ###############################################################################
 def test_import_reconstructs_allowlisted_functional_architecture_without_weights() -> None:
@@ -497,6 +528,7 @@ def test_import_reconstructs_allowlisted_functional_architecture_without_weights
     assert parsed.payload.graph.nodes[0].model_dump(mode="json")["parameters"]["shape"] == [4]
     assert any("weights" in warning for warning in parsed.warnings)
 
+
 ###############################################################################
 @pytest.mark.parametrize(
     ("parameter_name", "shape", "definition_id", "persisted_shape"),
@@ -523,6 +555,7 @@ def test_import_normalizes_input_shapes_to_feature_only_persistence(
     assert input_node.parameters["shape"] == persisted_shape
     assert input_node.model_dump(mode="json")["parameters"]["shape"] == persisted_shape
 
+
 ###############################################################################
 def test_import_warns_when_discarding_a_fixed_runtime_batch_dimension() -> None:
     parsed = parse_keras_architecture(
@@ -531,6 +564,7 @@ def test_import_warns_when_discarding_a_fixed_runtime_batch_dimension() -> None:
     )
 
     assert any("Fixed batch dimension 16" in warning for warning in parsed.warnings)
+
 
 ###############################################################################
 @pytest.mark.parametrize(
@@ -546,6 +580,7 @@ def test_import_rejects_empty_or_malformed_feature_shapes(
             keras_archive(input_document(parameter_name, shape)),
             execution_backend=ExecutionBackend.PYTORCH,
         )
+
 
 ###############################################################################
 def test_import_rejects_executable_or_unknown_layers() -> None:

@@ -17,6 +17,7 @@ from domain.tensor import TensorSpec
 if TYPE_CHECKING:
     from domain.diagnostics import InferenceConfidence, ModelTypeKind
 
+
 ###############################################################################
 @dataclass(frozen=True)
 class ResolvedOutput:
@@ -28,6 +29,7 @@ class ResolvedOutput:
     node: NodeInstance | None
     port: PortDefinition | None
     explicit: bool
+
 
 ###############################################################################
 def is_effective_output(output: ResolvedOutput) -> bool:
@@ -41,6 +43,7 @@ def is_effective_output(output: ResolvedOutput) -> bool:
         and _condition_matches(output.port.enabled_when, output.node.parameters)
         and output.port.kind.value in {"tensor", "tensor_list", "mask", "scalar"}
     )
+
 
 ###############################################################################
 def output_selectors(output: ResolvedOutput) -> tuple[str, ...]:
@@ -67,6 +70,7 @@ def selected_output_value(
             return configuration[selector]
     return value
 
+
 ###############################################################################
 def input_nodes(graph: ModelGraph, catalog: NodeCatalog) -> list[NodeInstance]:
     result: list[NodeInstance] = []
@@ -78,6 +82,7 @@ def input_nodes(graph: ModelGraph, catalog: NodeCatalog) -> list[NodeInstance]:
         if manifest.source_kind == "runtime_input":
             result.append(node)
     return result
+
 
 ###############################################################################
 def source_nodes(graph: ModelGraph, catalog: NodeCatalog) -> list[NodeInstance]:
@@ -92,6 +97,7 @@ def source_nodes(graph: ModelGraph, catalog: NodeCatalog) -> list[NodeInstance]:
         if manifest.source_kind is not None:
             result.append(node)
     return result
+
 
 ###############################################################################
 def _condition_matches(condition: dict[str, object], parameters: dict[str, object]) -> bool:
@@ -113,6 +119,7 @@ def _condition_matches(condition: dict[str, object], parameters: dict[str, objec
             return False
     return True
 
+
 ###############################################################################
 def _tensor_output_ports(
     manifest: NodeManifest, parameters: dict[str, object] | None = None
@@ -125,13 +132,20 @@ def _tensor_output_ports(
         if port.kind.value in {"tensor", "tensor_list", "mask", "scalar"}
     )
 
+
 ###############################################################################
-def _output_name(node: NodeInstance | None, manifest: NodeManifest | None, port: PortDefinition | None, fallback: str) -> str:
+def _output_name(
+    node: NodeInstance | None,
+    manifest: NodeManifest | None,
+    port: PortDefinition | None,
+    fallback: str,
+) -> str:
     base_name = fallback if node is None else node.label or node.id
     if node is None or manifest is None or port is None:
         return base_name
     enabled_port_ids = [item.id for item in _tensor_output_ports(manifest, node.parameters)]
     return base_name if len(enabled_port_ids) == 1 else f"{base_name}_{port.id}"
+
 
 ###############################################################################
 def inferred_output_bindings(graph: ModelGraph, catalog: NodeCatalog) -> list[OutputBinding]:
@@ -141,9 +155,7 @@ def inferred_output_bindings(graph: ModelGraph, catalog: NodeCatalog) -> list[Ou
     useful for branches and for future multi-output node definitions.
     """
 
-    connected_ports = {
-        (edge.source_node_id, edge.source_port_id) for edge in graph.edges
-    }
+    connected_ports = {(edge.source_node_id, edge.source_port_id) for edge in graph.edges}
     bindings: list[OutputBinding] = []
     for node in graph.nodes:
         try:
@@ -157,6 +169,7 @@ def inferred_output_bindings(graph: ModelGraph, catalog: NodeCatalog) -> list[Ou
                 bindings.append(OutputBinding(node_id=node.id, port_id=port.id))
     return bindings
 
+
 ###############################################################################
 def output_bindings(graph: ModelGraph, catalog: NodeCatalog) -> tuple[list[OutputBinding], bool]:
     """Return explicit bindings when present, otherwise inferred terminals."""
@@ -164,6 +177,7 @@ def output_bindings(graph: ModelGraph, catalog: NodeCatalog) -> tuple[list[Outpu
     if graph.output_bindings:
         return list(graph.output_bindings), True
     return inferred_output_bindings(graph, catalog), False
+
 
 ###############################################################################
 def resolved_outputs(graph: ModelGraph, catalog: NodeCatalog) -> list[ResolvedOutput]:
@@ -214,6 +228,7 @@ def resolved_outputs(graph: ModelGraph, catalog: NodeCatalog) -> list[ResolvedOu
         unique_result.append(replace(item, name=candidate))
     return unique_result
 
+
 ###############################################################################
 def _head_node(graph: ModelGraph, output: ResolvedOutput) -> NodeInstance | None:
     """Find the computational node that most directly determines an output."""
@@ -234,7 +249,9 @@ def _head_node(graph: ModelGraph, output: ResolvedOutput) -> NodeInstance | None
             binding=OutputBinding(node_id=current.id, port_id="output")
             if current is not None
             else output.binding,
-            name=current.label if current is not None and current.label else current.id
+            name=current.label
+            if current is not None and current.label
+            else current.id
             if current is not None
             else output.name,
             manifest=None,
@@ -243,6 +260,7 @@ def _head_node(graph: ModelGraph, output: ResolvedOutput) -> NodeInstance | None
             explicit=output.explicit,
         )
     return current
+
 
 ###############################################################################
 def _head_activation_and_width(
@@ -254,7 +272,9 @@ def _head_activation_and_width(
     parameters = head.parameters
     activation = parameters.get("activation")
     width_value = parameters.get("units", parameters.get("filters"))
-    width = width_value if isinstance(width_value, int) and not isinstance(width_value, bool) else None
+    width = (
+        width_value if isinstance(width_value, int) and not isinstance(width_value, bool) else None
+    )
     head_kind = head.definition_id
     evidence = [f"head={head.definition_id}"]
     if isinstance(activation, str):
@@ -267,6 +287,7 @@ def _head_activation_and_width(
         if width is not None:
             evidence.append(f"output_width={width}")
     return activation if isinstance(activation, str) else None, width, head_kind, evidence
+
 
 ###############################################################################
 def infer_model_type(
@@ -285,19 +306,29 @@ def infer_model_type(
     output = outputs[0]
     shape = None
     if shape_summaries is not None:
-        summary = next((item for item in shape_summaries if item.node_id == output.binding.node_id), None)
+        summary = next(
+            (item for item in shape_summaries if item.node_id == output.binding.node_id), None
+        )
         if summary is not None:
             shape = summary.outputs.get(output.binding.port_id)
     activation, width, head_kind, evidence = _head_activation_and_width(graph, output, shape)
     task_hint = output.manifest.task_hint if output.manifest is not None else None
     if task_hint == "classification":
         if activation == "sigmoid" and width is not None and width > 1:
-            return "multilabel_classification", "medium", [*evidence, "classification output adapter"]
+            return (
+                "multilabel_classification",
+                "medium",
+                [*evidence, "classification output adapter"],
+            )
         if width == 1:
             return "binary_classification", "high", [*evidence, "classification output adapter"]
         if width is not None and width >= 2:
             return "multiclass_classification", "high", [*evidence, "classification output adapter"]
-        return "generic", "low", [*evidence, "classification output adapter", "class width is unknown"]
+        return (
+            "generic",
+            "low",
+            [*evidence, "classification output adapter", "class width is unknown"],
+        )
     if task_hint == "regression":
         return "regression", "high", [*evidence, "regression output adapter"]
     if task_hint == "sequence":
@@ -310,10 +341,15 @@ def infer_model_type(
         return "multilabel_classification", "medium", evidence
     if activation == "softmax" and width is not None and width >= 2:
         return "multiclass_classification", "medium", evidence
-    if shape is not None and shape.rank == 3 and head_kind in {
-        "recurrent.lstm",
-        "recurrent.gru",
-        "recurrent.simple_rnn",
-    }:
+    if (
+        shape is not None
+        and shape.rank == 3
+        and head_kind
+        in {
+            "recurrent.lstm",
+            "recurrent.gru",
+            "recurrent.simple_rnn",
+        }
+    ):
         return "sequence", "low", [*evidence, "rank-3 recurrent output"]
     return "generic", "low", [*evidence, "graph does not uniquely identify a task"]

@@ -58,15 +58,16 @@ def materialize_ports(
             )
     return materialized
 
+
 ###############################################################################
 def materialized_inputs(
     manifest: NodeManifest, parameters: dict[str, Any] | None = None
 ) -> list[PortDefinition]:
     return materialize_ports(manifest.inputs, parameters)
 
+
 ###############################################################################
 def materialized_outputs(
     manifest: NodeManifest, parameters: dict[str, Any] | None = None
 ) -> list[PortDefinition]:
     return materialize_ports(manifest.outputs, parameters)
-

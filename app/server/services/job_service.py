@@ -49,7 +49,9 @@ class JobService:
         self._controller = controller
         self._settings = settings
         self._exports = exports
-        self._compilation_catalog_provider = compilation_catalog_provider or get_compilation_catalog_provider()
+        self._compilation_catalog_provider = (
+            compilation_catalog_provider or get_compilation_catalog_provider()
+        )
 
     # -------------------------------------------------------------------------
     def submit(self, request: JobSubmitRequest) -> JobResponse:
@@ -81,7 +83,10 @@ class JobService:
                             code="revision_conflict",
                             severity=DiagnosticSeverity.ERROR,
                             message="Tensor inspection must target the current saved project revision",
-                            details={"requested_revision": request.operation.project_revision, "current_revision": project.current_revision},
+                            details={
+                                "requested_revision": request.operation.project_revision,
+                                "current_revision": project.current_revision,
+                            },
                         )
                     ]
                 )
@@ -96,7 +101,9 @@ class JobService:
                     ]
                 )
             self._ensure_worker_matches_project(project, request.worker)
-            validation = self._validator.validate(project.graph, project.execution_backend, project.keras_enabled)
+            validation = self._validator.validate(
+                project.graph, project.execution_backend, project.keras_enabled
+            )
             if not validation.valid:
                 raise CompilationRejectedError(validation.diagnostics)
             catalog = get_node_catalog()
@@ -322,14 +329,21 @@ class JobService:
                     )
                 ]
             )
-        if export_format is ExportFormat.ONNX and options.opset_version not in SUPPORTED_ONNX_OPSETS:
+        if (
+            export_format is ExportFormat.ONNX
+            and options.opset_version not in SUPPORTED_ONNX_OPSETS
+        ):
             raise CompilationRejectedError(
                 [
                     ValidationDiagnostic(
                         code="invalid_export_options",
                         severity=DiagnosticSeverity.ERROR,
                         message=f"ONNX opset {options.opset_version} is not supported; choose {', '.join(str(item) for item in SUPPORTED_ONNX_OPSETS)}",
-                        details={"format": export_format.value, "option": "opset_version", "choices": list(SUPPORTED_ONNX_OPSETS)},
+                        details={
+                            "format": export_format.value,
+                            "option": "opset_version",
+                            "choices": list(SUPPORTED_ONNX_OPSETS),
+                        },
                     )
                 ]
             )

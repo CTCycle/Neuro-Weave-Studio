@@ -38,6 +38,7 @@ NEW_NODE_IDS = {
     "math.stop_gradient",
 }
 
+
 ###############################################################################
 def _graph_for_node(definition_id: str, catalog: NodeCatalog) -> ModelGraph:
     manifest = catalog.get(definition_id)
@@ -73,6 +74,7 @@ def _graph_for_node(definition_id: str, catalog: NodeCatalog) -> ModelGraph:
         ],
     )
 
+
 ###############################################################################
 def _keras_source(definition_id: str) -> str:
     catalog = get_node_catalog()
@@ -85,6 +87,7 @@ def _keras_source(definition_id: str) -> str:
         shape_summaries=[],
     )
     return KerasSourceExporter().generate(graph, ir, catalog)
+
 
 ###############################################################################
 def test_modern_nodes_are_canonical_catalog_entries() -> None:
@@ -110,6 +113,7 @@ def test_modern_nodes_are_canonical_catalog_entries() -> None:
         for native_target in ("tensorflow", "pytorch", "jax"):
             assert manifest.implementations[native_target].supported is True
 
+
 ###############################################################################
 def test_modern_core_nodes_emit_explicit_keras_layers() -> None:
     expected_layer = {
@@ -122,6 +126,7 @@ def test_modern_core_nodes_emit_explicit_keras_layers() -> None:
         source = _keras_source(definition_id)
         assert source_fragment in source
         assert "No Keras adapter registered" not in source
+
 
 ###############################################################################
 def test_stop_gradient_uses_verified_backend_operations() -> None:
@@ -147,7 +152,9 @@ def test_stop_gradient_uses_verified_backend_operations() -> None:
     for target, expected in expected_native_source.items():
         assert emit_operation_source(manifest, target, ["value"], {}) == expected
 
+
 # Consolidated from test_conv1d_and_operations.py
+
 
 ###############################################################################
 def _node(
@@ -163,6 +170,7 @@ def _node(
         parameters=parameters or {},
     )
 
+
 ###############################################################################
 def _edge(edge_id: str, source: str, target: str, target_port: str = "input") -> EdgeInstance:
     return EdgeInstance(
@@ -172,6 +180,7 @@ def _edge(edge_id: str, source: str, target: str, target_port: str = "input") ->
         target_node_id=target,
         target_port_id=target_port,
     )
+
 
 ###############################################################################
 def _conv1d_graph() -> ModelGraph:
@@ -197,6 +206,7 @@ def _conv1d_graph() -> ModelGraph:
         ],
         edges=[_edge("e1", "input", "conv"), _edge("e2", "conv", "output")],
     )
+
 
 ###############################################################################
 def _operation_graph(
@@ -229,30 +239,246 @@ def _operation_graph(
 
 
 _UNARY_OPERATION_CASES: list[tuple[str, dict[str, int], dict[str, str]]] = [
-    ("math.ceil", {}, {"keras": "keras.ops.ceil", "tensorflow": "tf.math.ceil", "pytorch": "torch.ceil", "jax": "jnp.ceil"}),
-    ("math.floor", {}, {"keras": "keras.ops.floor", "tensorflow": "tf.math.floor", "pytorch": "torch.floor", "jax": "jnp.floor"}),
-    ("math.round", {}, {"keras": "keras.ops.round", "tensorflow": "tf.math.round", "pytorch": "torch.round", "jax": "jnp.round"}),
-    ("math.sin", {}, {"keras": "keras.ops.sin", "tensorflow": "tf.math.sin", "pytorch": "torch.sin", "jax": "jnp.sin"}),
-    ("math.cos", {}, {"keras": "keras.ops.cos", "tensorflow": "tf.math.cos", "pytorch": "torch.cos", "jax": "jnp.cos"}),
-    ("math.tan", {}, {"keras": "keras.ops.tan", "tensorflow": "tf.math.tan", "pytorch": "torch.tan", "jax": "jnp.tan"}),
-    ("math.exp", {}, {"keras": "keras.ops.exp", "tensorflow": "tf.math.exp", "pytorch": "torch.exp", "jax": "jnp.exp"}),
-    ("math.log", {}, {"keras": "keras.ops.log", "tensorflow": "tf.math.log", "pytorch": "torch.log", "jax": "jnp.log"}),
-    ("math.log1p", {}, {"keras": "keras.ops.log1p", "tensorflow": "tf.math.log1p", "pytorch": "torch.log1p", "jax": "jnp.log1p"}),
-    ("math.erf", {}, {"keras": "keras.ops.erf", "tensorflow": "tf.math.erf", "pytorch": "torch.erf", "jax": "jax.scipy.special.erf"}),
-    ("math.sqrt", {}, {"keras": "keras.ops.sqrt", "tensorflow": "tf.math.sqrt", "pytorch": "torch.sqrt", "jax": "jnp.sqrt"}),
-    ("math.rsqrt", {}, {"keras": "keras.ops.rsqrt", "tensorflow": "tf.math.rsqrt", "pytorch": "torch.rsqrt", "jax": "jax.lax.rsqrt"}),
-    ("math.square", {}, {"keras": "keras.ops.square", "tensorflow": "tf.math.square", "pytorch": "torch.square", "jax": "jnp.square"}),
-    ("math.negative", {}, {"keras": "keras.ops.negative", "tensorflow": "tf.math.negative", "pytorch": "torch.neg", "jax": "jnp.negative"}),
-    ("math.reciprocal", {}, {"keras": "keras.ops.reciprocal", "tensorflow": "tf.math.reciprocal", "pytorch": "torch.reciprocal", "jax": "jnp.reciprocal"}),
-    ("math.sign", {}, {"keras": "keras.ops.sign", "tensorflow": "tf.math.sign", "pytorch": "torch.sign", "jax": "jnp.sign"}),
-    ("math.clip", {"min_value": -1, "max_value": 1}, {"keras": "keras.ops.clip", "tensorflow": "tf.clip_by_value", "pytorch": "torch.clamp", "jax": "jnp.clip"}),
-    ("math.sinh", {}, {"keras": "keras.ops.sinh", "tensorflow": "tf.math.sinh", "pytorch": "torch.sinh", "jax": "jnp.sinh"}),
-    ("math.cosh", {}, {"keras": "keras.ops.cosh", "tensorflow": "tf.math.cosh", "pytorch": "torch.cosh", "jax": "jnp.cosh"}),
-    ("math.tanh", {}, {"keras": "keras.ops.tanh", "tensorflow": "tf.math.tanh", "pytorch": "torch.tanh", "jax": "jnp.tanh"}),
-    ("math.relu", {}, {"keras": "keras.ops.relu", "tensorflow": "tf.nn.relu", "pytorch": "torch.relu", "jax": "jax.nn.relu"}),
-    ("math.gelu", {}, {"keras": "keras.ops.gelu", "tensorflow": "tf.nn.gelu", "pytorch": "torch.nn.functional.gelu", "jax": "jax.nn.gelu"}),
-    ("math.sigmoid", {}, {"keras": "keras.ops.sigmoid", "tensorflow": "tf.nn.sigmoid", "pytorch": "torch.sigmoid", "jax": "jax.nn.sigmoid"}),
-    ("math.softplus", {}, {"keras": "keras.ops.softplus", "tensorflow": "tf.nn.softplus", "pytorch": "torch.nn.functional.softplus", "jax": "jax.nn.softplus"}),
+    (
+        "math.ceil",
+        {},
+        {
+            "keras": "keras.ops.ceil",
+            "tensorflow": "tf.math.ceil",
+            "pytorch": "torch.ceil",
+            "jax": "jnp.ceil",
+        },
+    ),
+    (
+        "math.floor",
+        {},
+        {
+            "keras": "keras.ops.floor",
+            "tensorflow": "tf.math.floor",
+            "pytorch": "torch.floor",
+            "jax": "jnp.floor",
+        },
+    ),
+    (
+        "math.round",
+        {},
+        {
+            "keras": "keras.ops.round",
+            "tensorflow": "tf.math.round",
+            "pytorch": "torch.round",
+            "jax": "jnp.round",
+        },
+    ),
+    (
+        "math.sin",
+        {},
+        {
+            "keras": "keras.ops.sin",
+            "tensorflow": "tf.math.sin",
+            "pytorch": "torch.sin",
+            "jax": "jnp.sin",
+        },
+    ),
+    (
+        "math.cos",
+        {},
+        {
+            "keras": "keras.ops.cos",
+            "tensorflow": "tf.math.cos",
+            "pytorch": "torch.cos",
+            "jax": "jnp.cos",
+        },
+    ),
+    (
+        "math.tan",
+        {},
+        {
+            "keras": "keras.ops.tan",
+            "tensorflow": "tf.math.tan",
+            "pytorch": "torch.tan",
+            "jax": "jnp.tan",
+        },
+    ),
+    (
+        "math.exp",
+        {},
+        {
+            "keras": "keras.ops.exp",
+            "tensorflow": "tf.math.exp",
+            "pytorch": "torch.exp",
+            "jax": "jnp.exp",
+        },
+    ),
+    (
+        "math.log",
+        {},
+        {
+            "keras": "keras.ops.log",
+            "tensorflow": "tf.math.log",
+            "pytorch": "torch.log",
+            "jax": "jnp.log",
+        },
+    ),
+    (
+        "math.log1p",
+        {},
+        {
+            "keras": "keras.ops.log1p",
+            "tensorflow": "tf.math.log1p",
+            "pytorch": "torch.log1p",
+            "jax": "jnp.log1p",
+        },
+    ),
+    (
+        "math.erf",
+        {},
+        {
+            "keras": "keras.ops.erf",
+            "tensorflow": "tf.math.erf",
+            "pytorch": "torch.erf",
+            "jax": "jax.scipy.special.erf",
+        },
+    ),
+    (
+        "math.sqrt",
+        {},
+        {
+            "keras": "keras.ops.sqrt",
+            "tensorflow": "tf.math.sqrt",
+            "pytorch": "torch.sqrt",
+            "jax": "jnp.sqrt",
+        },
+    ),
+    (
+        "math.rsqrt",
+        {},
+        {
+            "keras": "keras.ops.rsqrt",
+            "tensorflow": "tf.math.rsqrt",
+            "pytorch": "torch.rsqrt",
+            "jax": "jax.lax.rsqrt",
+        },
+    ),
+    (
+        "math.square",
+        {},
+        {
+            "keras": "keras.ops.square",
+            "tensorflow": "tf.math.square",
+            "pytorch": "torch.square",
+            "jax": "jnp.square",
+        },
+    ),
+    (
+        "math.negative",
+        {},
+        {
+            "keras": "keras.ops.negative",
+            "tensorflow": "tf.math.negative",
+            "pytorch": "torch.neg",
+            "jax": "jnp.negative",
+        },
+    ),
+    (
+        "math.reciprocal",
+        {},
+        {
+            "keras": "keras.ops.reciprocal",
+            "tensorflow": "tf.math.reciprocal",
+            "pytorch": "torch.reciprocal",
+            "jax": "jnp.reciprocal",
+        },
+    ),
+    (
+        "math.sign",
+        {},
+        {
+            "keras": "keras.ops.sign",
+            "tensorflow": "tf.math.sign",
+            "pytorch": "torch.sign",
+            "jax": "jnp.sign",
+        },
+    ),
+    (
+        "math.clip",
+        {"min_value": -1, "max_value": 1},
+        {
+            "keras": "keras.ops.clip",
+            "tensorflow": "tf.clip_by_value",
+            "pytorch": "torch.clamp",
+            "jax": "jnp.clip",
+        },
+    ),
+    (
+        "math.sinh",
+        {},
+        {
+            "keras": "keras.ops.sinh",
+            "tensorflow": "tf.math.sinh",
+            "pytorch": "torch.sinh",
+            "jax": "jnp.sinh",
+        },
+    ),
+    (
+        "math.cosh",
+        {},
+        {
+            "keras": "keras.ops.cosh",
+            "tensorflow": "tf.math.cosh",
+            "pytorch": "torch.cosh",
+            "jax": "jnp.cosh",
+        },
+    ),
+    (
+        "math.tanh",
+        {},
+        {
+            "keras": "keras.ops.tanh",
+            "tensorflow": "tf.math.tanh",
+            "pytorch": "torch.tanh",
+            "jax": "jnp.tanh",
+        },
+    ),
+    (
+        "math.relu",
+        {},
+        {
+            "keras": "keras.ops.relu",
+            "tensorflow": "tf.nn.relu",
+            "pytorch": "torch.relu",
+            "jax": "jax.nn.relu",
+        },
+    ),
+    (
+        "math.gelu",
+        {},
+        {
+            "keras": "keras.ops.gelu",
+            "tensorflow": "tf.nn.gelu",
+            "pytorch": "torch.nn.functional.gelu",
+            "jax": "jax.nn.gelu",
+        },
+    ),
+    (
+        "math.sigmoid",
+        {},
+        {
+            "keras": "keras.ops.sigmoid",
+            "tensorflow": "tf.nn.sigmoid",
+            "pytorch": "torch.sigmoid",
+            "jax": "jax.nn.sigmoid",
+        },
+    ),
+    (
+        "math.softplus",
+        {},
+        {
+            "keras": "keras.ops.softplus",
+            "tensorflow": "tf.nn.softplus",
+            "pytorch": "torch.nn.functional.softplus",
+            "jax": "jax.nn.softplus",
+        },
+    ),
 ]
 
 
@@ -293,32 +519,249 @@ def _native_values(backend: ExecutionBackend, values: Any, dtype: str) -> Any:
 
 
 _ELEMENTWISE_BOOLEAN_CASES: list[tuple[str, dict[str, str]]] = [
-    ("math.equal", {"keras": "keras.ops.equal", "tensorflow": "tf.equal", "pytorch": "torch.eq", "jax": "jnp.equal"}),
-    ("math.not_equal", {"keras": "keras.ops.not_equal", "tensorflow": "tf.not_equal", "pytorch": "torch.ne", "jax": "jnp.not_equal"}),
-    ("math.greater", {"keras": "keras.ops.greater", "tensorflow": "tf.greater", "pytorch": "torch.gt", "jax": "jnp.greater"}),
-    ("math.greater_equal", {"keras": "keras.ops.greater_equal", "tensorflow": "tf.greater_equal", "pytorch": "torch.ge", "jax": "jnp.greater_equal"}),
-    ("math.less", {"keras": "keras.ops.less", "tensorflow": "tf.less", "pytorch": "torch.lt", "jax": "jnp.less"}),
-    ("math.less_equal", {"keras": "keras.ops.less_equal", "tensorflow": "tf.less_equal", "pytorch": "torch.le", "jax": "jnp.less_equal"}),
-    ("math.logical_and", {"keras": "keras.ops.logical_and", "tensorflow": "tf.logical_and", "pytorch": "torch.logical_and", "jax": "jnp.logical_and"}),
-    ("math.logical_or", {"keras": "keras.ops.logical_or", "tensorflow": "tf.logical_or", "pytorch": "torch.logical_or", "jax": "jnp.logical_or"}),
-    ("math.logical_xor", {"keras": "keras.ops.logical_xor", "tensorflow": "tf.math.logical_xor", "pytorch": "torch.logical_xor", "jax": "jnp.logical_xor"}),
+    (
+        "math.equal",
+        {
+            "keras": "keras.ops.equal",
+            "tensorflow": "tf.equal",
+            "pytorch": "torch.eq",
+            "jax": "jnp.equal",
+        },
+    ),
+    (
+        "math.not_equal",
+        {
+            "keras": "keras.ops.not_equal",
+            "tensorflow": "tf.not_equal",
+            "pytorch": "torch.ne",
+            "jax": "jnp.not_equal",
+        },
+    ),
+    (
+        "math.greater",
+        {
+            "keras": "keras.ops.greater",
+            "tensorflow": "tf.greater",
+            "pytorch": "torch.gt",
+            "jax": "jnp.greater",
+        },
+    ),
+    (
+        "math.greater_equal",
+        {
+            "keras": "keras.ops.greater_equal",
+            "tensorflow": "tf.greater_equal",
+            "pytorch": "torch.ge",
+            "jax": "jnp.greater_equal",
+        },
+    ),
+    (
+        "math.less",
+        {
+            "keras": "keras.ops.less",
+            "tensorflow": "tf.less",
+            "pytorch": "torch.lt",
+            "jax": "jnp.less",
+        },
+    ),
+    (
+        "math.less_equal",
+        {
+            "keras": "keras.ops.less_equal",
+            "tensorflow": "tf.less_equal",
+            "pytorch": "torch.le",
+            "jax": "jnp.less_equal",
+        },
+    ),
+    (
+        "math.logical_and",
+        {
+            "keras": "keras.ops.logical_and",
+            "tensorflow": "tf.logical_and",
+            "pytorch": "torch.logical_and",
+            "jax": "jnp.logical_and",
+        },
+    ),
+    (
+        "math.logical_or",
+        {
+            "keras": "keras.ops.logical_or",
+            "tensorflow": "tf.logical_or",
+            "pytorch": "torch.logical_or",
+            "jax": "jnp.logical_or",
+        },
+    ),
+    (
+        "math.logical_xor",
+        {
+            "keras": "keras.ops.logical_xor",
+            "tensorflow": "tf.math.logical_xor",
+            "pytorch": "torch.logical_xor",
+            "jax": "jnp.logical_xor",
+        },
+    ),
 ]
 
 
 _REDUCTION_CASES: list[tuple[str, dict[str, Any], dict[str, str], str, list[int | None], str]] = [
-    ("math.argmax", {"axis": 1}, {"keras": "keras.ops.argmax", "tensorflow": "tf.argmax", "pytorch": "torch.argmax", "jax": "jnp.argmax"}, "float32", [None, 3], "int64"),
-    ("math.sum", {"axis": 1, "keepdims": True}, {"keras": "keras.ops.sum", "tensorflow": "tf.reduce_sum", "pytorch": "torch.sum", "jax": "jnp.sum"}, "float32", [None, 1, 3], "float32"),
-    ("math.mean", {"axis": 1, "keepdims": True}, {"keras": "keras.ops.mean", "tensorflow": "tf.reduce_mean", "pytorch": "torch.mean", "jax": "jnp.mean"}, "float32", [None, 1, 3], "float32"),
-    ("math.min", {"axis": 1, "keepdims": True}, {"keras": "keras.ops.min", "tensorflow": "tf.reduce_min", "pytorch": "torch.amin", "jax": "jnp.min"}, "float32", [None, 1, 3], "float32"),
-    ("math.max", {"axis": 1, "keepdims": True}, {"keras": "keras.ops.max", "tensorflow": "tf.reduce_max", "pytorch": "torch.amax", "jax": "jnp.max"}, "float32", [None, 1, 3], "float32"),
-    ("math.prod", {"axis": 1, "keepdims": True}, {"keras": "keras.ops.prod", "tensorflow": "tf.reduce_prod", "pytorch": "torch.prod", "jax": "jnp.prod"}, "float32", [None, 1, 3], "float32"),
-    ("math.all", {"axis": 1, "keepdims": True}, {"keras": "keras.ops.all", "tensorflow": "tf.reduce_all", "pytorch": "torch.all", "jax": "jnp.all"}, "bool", [None, 1, 3], "bool"),
-    ("math.any", {"axis": 1, "keepdims": True}, {"keras": "keras.ops.any", "tensorflow": "tf.reduce_any", "pytorch": "torch.any", "jax": "jnp.any"}, "bool", [None, 1, 3], "bool"),
-    ("math.variance", {"axis": 1, "keepdims": True}, {"keras": "keras.ops.var", "tensorflow": "tf.math.reduce_variance", "pytorch": "torch.var", "jax": "jnp.var"}, "float32", [None, 1, 3], "float32"),
-    ("math.stddev", {"axis": 1, "keepdims": True}, {"keras": "keras.ops.std", "tensorflow": "tf.math.reduce_std", "pytorch": "torch.std", "jax": "jnp.std"}, "float32", [None, 1, 3], "float32"),
-    ("math.logsumexp", {"axis": 1, "keepdims": True}, {"keras": "keras.ops.logsumexp", "tensorflow": "tf.math.reduce_logsumexp", "pytorch": "torch.logsumexp", "jax": "jax.scipy.special.logsumexp"}, "float32", [None, 1, 3], "float32"),
-    ("math.reduce", {"operation": "sum", "axis": 1, "keepdims": True}, {"keras": "keras.ops.sum", "tensorflow": "tf.reduce_sum", "pytorch": "torch.sum", "jax": "jnp.sum"}, "float32", [None, 1, 3], "float32"),
+    (
+        "math.argmax",
+        {"axis": 1},
+        {
+            "keras": "keras.ops.argmax",
+            "tensorflow": "tf.argmax",
+            "pytorch": "torch.argmax",
+            "jax": "jnp.argmax",
+        },
+        "float32",
+        [None, 3],
+        "int64",
+    ),
+    (
+        "math.sum",
+        {"axis": 1, "keepdims": True},
+        {
+            "keras": "keras.ops.sum",
+            "tensorflow": "tf.reduce_sum",
+            "pytorch": "torch.sum",
+            "jax": "jnp.sum",
+        },
+        "float32",
+        [None, 1, 3],
+        "float32",
+    ),
+    (
+        "math.mean",
+        {"axis": 1, "keepdims": True},
+        {
+            "keras": "keras.ops.mean",
+            "tensorflow": "tf.reduce_mean",
+            "pytorch": "torch.mean",
+            "jax": "jnp.mean",
+        },
+        "float32",
+        [None, 1, 3],
+        "float32",
+    ),
+    (
+        "math.min",
+        {"axis": 1, "keepdims": True},
+        {
+            "keras": "keras.ops.min",
+            "tensorflow": "tf.reduce_min",
+            "pytorch": "torch.amin",
+            "jax": "jnp.min",
+        },
+        "float32",
+        [None, 1, 3],
+        "float32",
+    ),
+    (
+        "math.max",
+        {"axis": 1, "keepdims": True},
+        {
+            "keras": "keras.ops.max",
+            "tensorflow": "tf.reduce_max",
+            "pytorch": "torch.amax",
+            "jax": "jnp.max",
+        },
+        "float32",
+        [None, 1, 3],
+        "float32",
+    ),
+    (
+        "math.prod",
+        {"axis": 1, "keepdims": True},
+        {
+            "keras": "keras.ops.prod",
+            "tensorflow": "tf.reduce_prod",
+            "pytorch": "torch.prod",
+            "jax": "jnp.prod",
+        },
+        "float32",
+        [None, 1, 3],
+        "float32",
+    ),
+    (
+        "math.all",
+        {"axis": 1, "keepdims": True},
+        {
+            "keras": "keras.ops.all",
+            "tensorflow": "tf.reduce_all",
+            "pytorch": "torch.all",
+            "jax": "jnp.all",
+        },
+        "bool",
+        [None, 1, 3],
+        "bool",
+    ),
+    (
+        "math.any",
+        {"axis": 1, "keepdims": True},
+        {
+            "keras": "keras.ops.any",
+            "tensorflow": "tf.reduce_any",
+            "pytorch": "torch.any",
+            "jax": "jnp.any",
+        },
+        "bool",
+        [None, 1, 3],
+        "bool",
+    ),
+    (
+        "math.variance",
+        {"axis": 1, "keepdims": True},
+        {
+            "keras": "keras.ops.var",
+            "tensorflow": "tf.math.reduce_variance",
+            "pytorch": "torch.var",
+            "jax": "jnp.var",
+        },
+        "float32",
+        [None, 1, 3],
+        "float32",
+    ),
+    (
+        "math.stddev",
+        {"axis": 1, "keepdims": True},
+        {
+            "keras": "keras.ops.std",
+            "tensorflow": "tf.math.reduce_std",
+            "pytorch": "torch.std",
+            "jax": "jnp.std",
+        },
+        "float32",
+        [None, 1, 3],
+        "float32",
+    ),
+    (
+        "math.logsumexp",
+        {"axis": 1, "keepdims": True},
+        {
+            "keras": "keras.ops.logsumexp",
+            "tensorflow": "tf.math.reduce_logsumexp",
+            "pytorch": "torch.logsumexp",
+            "jax": "jax.scipy.special.logsumexp",
+        },
+        "float32",
+        [None, 1, 3],
+        "float32",
+    ),
+    (
+        "math.reduce",
+        {"operation": "sum", "axis": 1, "keepdims": True},
+        {
+            "keras": "keras.ops.sum",
+            "tensorflow": "tf.reduce_sum",
+            "pytorch": "torch.sum",
+            "jax": "jnp.sum",
+        },
+        "float32",
+        [None, 1, 3],
+        "float32",
+    ),
 ]
+
 
 ###############################################################################
 def test_conv1d_manifest_exposes_capabilities_and_exact_footer_shape() -> None:
@@ -351,6 +794,7 @@ def test_conv1d_manifest_exposes_capabilities_and_exact_footer_shape() -> None:
     assert summary.outputs["output"].shape == [None, 4, 4]
     assert summary.outputs["output"].dtype.value == "float32"
 
+
 ###############################################################################
 @pytest.mark.parametrize("backend", list(ExecutionBackend))
 @pytest.mark.parametrize("keras_enabled", [True, False])
@@ -361,6 +805,7 @@ def test_conv1d_validation_accepts_all_supported_profiles(
     result = ValidationService(get_node_catalog()).validate(_conv1d_graph(), backend, keras_enabled)
 
     assert result.valid, result.diagnostics
+
 
 ###############################################################################
 def test_generated_keras_conv1d_source_is_parseable_and_capability_driven() -> None:
@@ -375,6 +820,7 @@ def test_generated_keras_conv1d_source_is_parseable_and_capability_driven() -> N
     assert "dilation_rate=[1]" in source
     assert "groups=1" in source
     assert "data_format='channels_last'" in source
+
 
 ###############################################################################
 def test_keras_conv1d_executes_for_the_selected_keras_backend() -> None:
@@ -392,6 +838,7 @@ def test_keras_conv1d_executes_for_the_selected_keras_backend() -> None:
         else np.asarray(value)
     )
     assert detached.shape == (1, 4, 4)
+
 
 ###############################################################################
 def test_keras_slice_executes_without_dynamic_code() -> None:
@@ -681,7 +1128,9 @@ def test_reductions_execute_with_expected_values_across_native_backends(
 
 ###############################################################################
 @pytest.mark.parametrize("backend", list(ExecutionBackend))
-def test_native_log_functional_dummy_input_stays_in_a_finite_domain(backend: ExecutionBackend) -> None:
+def test_native_log_functional_dummy_input_stays_in_a_finite_domain(
+    backend: ExecutionBackend,
+) -> None:
     pytest.importorskip(
         {
             ExecutionBackend.TENSORFLOW: "tensorflow",
@@ -698,6 +1147,7 @@ def test_native_log_functional_dummy_input_stays_in_a_finite_domain(backend: Exe
         else np.asarray(outputs[0])
     )
     assert np.isfinite(value).all()
+
 
 ###############################################################################
 @pytest.mark.parametrize("backend", list(ExecutionBackend))
@@ -720,6 +1170,7 @@ def test_native_conv1d_executes_with_exact_output_shape(backend: ExecutionBacken
         else np.asarray(outputs[0])
     )
     assert value.shape == (1, 4, 4)
+
 
 ###############################################################################
 @pytest.mark.parametrize(
@@ -769,6 +1220,7 @@ def test_representative_operations_execute_across_native_backends(
     )
     assert value.shape == expected_shape
 
+
 ###############################################################################
 @pytest.mark.parametrize("backend", list(ExecutionBackend))
 def test_argmin_native_runtime_preserves_int64_output_dtype(backend: ExecutionBackend) -> None:
@@ -780,9 +1232,7 @@ def test_argmin_native_runtime_preserves_int64_output_dtype(backend: ExecutionBa
         }[backend]
     )
 
-    handle = build_native_model(
-        _operation_graph("math.argmin", [[2, 3]], {"axis": -1}), backend
-    )
+    handle = build_native_model(_operation_graph("math.argmin", [[2, 3]], {"axis": -1}), backend)
     outputs = forward_native(handle)
     value = (
         outputs[0].detach().cpu().numpy()
@@ -791,12 +1241,19 @@ def test_argmin_native_runtime_preserves_int64_output_dtype(backend: ExecutionBa
     )
     assert value.dtype == np.dtype("int64")
 
+
 ###############################################################################
 @pytest.mark.parametrize(
     ("definition_id", "input_shapes", "parameters", "expected_shape", "expected_dtype"),
     [
         ("math.argmin", [[2, 3]], {"axis": -1}, [None, 2], "int64"),
-        ("math.reduce", [[2, 3]], {"operation": "mean", "axis": 1, "keepdims": True}, [None, 1, 3], "float32"),
+        (
+            "math.reduce",
+            [[2, 3]],
+            {"operation": "mean", "axis": 1, "keepdims": True},
+            [None, 1, 3],
+            "float32",
+        ),
         ("math.cast", [[4]], {"dtype": "int32"}, [None, 4], "int32"),
         ("math.transpose", [[2, 3]], {"axes": [0, 2, 1]}, [None, 3, 2], "float32"),
         ("math.expand_dims", [[2, 3]], {"axis": 1}, [None, 1, 2, 3], "float32"),
@@ -812,13 +1269,16 @@ def test_selected_math_operations_infer_static_contract(
 ) -> None:
     summary = next(
         item
-        for item in infer_shapes(_operation_graph(definition_id, input_shapes, parameters), get_node_catalog())
+        for item in infer_shapes(
+            _operation_graph(definition_id, input_shapes, parameters), get_node_catalog()
+        )
         if item.node_id == "operation"
     )
 
     output = summary.outputs["output"]
     assert output.shape == expected_shape
     assert output.dtype.value == expected_dtype
+
 
 ###############################################################################
 def test_operation_catalog_covers_typed_families_and_all_backend_symbols() -> None:
@@ -844,6 +1304,7 @@ def test_operation_catalog_covers_typed_families_and_all_backend_symbols() -> No
             mapping = manifest.implementations[implementation]
             assert mapping.supported
             assert mapping.symbol or mapping.adapter
+
 
 ###############################################################################
 def test_operation_emitter_uses_manifest_metadata_and_rejects_unsafe_expression() -> None:
@@ -881,6 +1342,7 @@ def test_operation_emitter_uses_manifest_metadata_and_rejects_unsafe_expression(
             {"expression": "__import__('os')"},
         )
 
+
 ###############################################################################
 def test_operation_manifest_validates_call_parameters_and_backend_symbols() -> None:
     with pytest.raises(ValueError, match="unknown parameters"):
@@ -912,6 +1374,7 @@ def test_operation_manifest_validates_call_parameters_and_backend_symbols() -> N
             implementations={"tensorflow": ImplementationMapping(symbol="torch.sin")},
             documentation_ref="test",
         )
+
 
 ###############################################################################
 def test_compilation_catalog_provider_is_the_shared_metrics_boundary() -> None:

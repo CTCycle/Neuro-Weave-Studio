@@ -17,6 +17,7 @@ from configurations.settings import DatabaseSettings
 DATABASE_CONFIG_PATH = RESOURCE_ROOT / "database-config.json"
 CONFIG_SCHEMA_VERSION = 1
 
+
 ###############################################################################
 class DatabaseConfig(BaseModel):
     """The database-only file contract. No application settings or credentials belong here."""
@@ -42,8 +43,11 @@ class DatabaseConfig(BaseModel):
             connect_timeout=self.connect_timeout_seconds,
         )
 
+
 ###############################################################################
-def bootstrap_database_config(config_path: Path = DATABASE_CONFIG_PATH) -> tuple[DatabaseConfig, bool]:
+def bootstrap_database_config(
+    config_path: Path = DATABASE_CONFIG_PATH,
+) -> tuple[DatabaseConfig, bool]:
     """Load the config file, or prepare a repository-default config when it is missing.
 
     Returns the configuration and whether the file had to be seeded.
@@ -55,6 +59,7 @@ def bootstrap_database_config(config_path: Path = DATABASE_CONFIG_PATH) -> tuple
         return DatabaseConfig.model_validate(payload), False
     return DatabaseConfig(), True
 
+
 ###############################################################################
 def load_effective_database_config(config_path: Path = DATABASE_CONFIG_PATH) -> DatabaseConfig:
     target = Path(config_path)
@@ -65,11 +70,13 @@ def load_effective_database_config(config_path: Path = DATABASE_CONFIG_PATH) -> 
     payload = json.loads(target.read_text(encoding="utf-8"))
     return DatabaseConfig.model_validate(payload)
 
+
 ###############################################################################
 def get_database_settings() -> DatabaseSettings:
     """Read connection settings from the independent database configuration file."""
 
     return load_effective_database_config().to_database_settings()
+
 
 ###############################################################################
 def write_database_config(

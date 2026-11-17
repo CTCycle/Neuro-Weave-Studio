@@ -11,6 +11,7 @@ from typing import Any, cast
 keras_api: Any = cast(Any, import_module("keras"))
 keras_layers: Any = keras_api.layers
 
+
 ###############################################################################
 @keras_api.saving.register_keras_serializable(package="NeuroWeave")
 class SinusoidalPositionalEncoding(keras_layers.Layer):
@@ -64,12 +65,14 @@ class SinusoidalPositionalEncoding(keras_layers.Layer):
             "feature_dim": self.feature_dim,
         }
 
+
 ###############################################################################
 def _static_dimension(shape: Any, axis: int) -> Any:
     """Read one optional static dimension from a backend tensor shape."""
     if shape is None or len(shape) <= axis:
         return None
     return shape[axis]
+
 
 ###############################################################################
 @keras_api.saving.register_keras_serializable(package="NeuroWeave")
@@ -87,6 +90,7 @@ class GeluActivation(keras_layers.Layer):
     def get_config(self) -> dict[str, Any]:
         base: Any = super()
         return base.get_config()
+
 
 ###############################################################################
 @keras_api.saving.register_keras_serializable(package="NeuroWeave")
@@ -123,6 +127,7 @@ class ConstantSource(keras_layers.Layer):
             "value": self.source_value,
             "value_dtype": self.value_dtype,
         }
+
 
 ###############################################################################
 @keras_api.saving.register_keras_serializable(package="NeuroWeave")
@@ -170,6 +175,7 @@ class ParameterSource(keras_layers.Layer):
             "value_dtype": self.value_dtype,
             "trainable": self.trainable,
         }
+
 
 ###############################################################################
 @keras_api.saving.register_keras_serializable(package="NeuroWeave")

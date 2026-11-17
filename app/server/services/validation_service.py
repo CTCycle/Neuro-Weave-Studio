@@ -83,6 +83,7 @@ def _parameter_type_matches(parameter: ParameterDefinition, value: Any) -> bool:
         return isinstance(value, list)
     return True
 
+
 ###############################################################################
 def _value_matches_schema(schema: ParameterValueSchema, value: Any) -> bool:
     if value is None:
@@ -118,6 +119,7 @@ def _value_matches_schema(schema: ParameterValueSchema, value: Any) -> bool:
         return isinstance(value, (str, dict))
     return True
 
+
 ###############################################################################
 def _condition_matches(condition: dict[str, Any], parameters: dict[str, Any]) -> bool:
     for parameter_id, expected in condition.items():
@@ -138,6 +140,7 @@ def _condition_matches(condition: dict[str, Any], parameters: dict[str, Any]) ->
             return False
     return True
 
+
 ###############################################################################
 def _effective_default(
     parameter: ParameterDefinition, capability: ParameterCapability | None
@@ -147,6 +150,7 @@ def _effective_default(
     if "framework_default" in parameter.model_fields_set:
         return parameter.framework_default
     return parameter.default
+
 
 ###############################################################################
 def _graph_subset(graph: ModelGraph, node_ids: set[str]) -> ModelGraph:
@@ -165,6 +169,7 @@ def _graph_subset(graph: ModelGraph, node_ids: set[str]) -> ModelGraph:
         },
     )
 
+
 ###############################################################################
 def _infer_port_spec(
     graph: ModelGraph,
@@ -181,6 +186,7 @@ def _infer_port_spec(
         return None
     summary = next((item for item in summaries if item.node_id == node_id), None)
     return summary.outputs.get(port_id) if summary is not None else None
+
 
 ###############################################################################
 def _shape_error_parameter_id(
@@ -210,6 +216,7 @@ def _shape_error_parameter_id(
             return parameter_id
     return None
 
+
 ###############################################################################
 def _shape_error_context(
     graph: ModelGraph,
@@ -232,9 +239,12 @@ def _shape_error_context(
         except (ShapeInferenceError, ValueError) as prefix_error:
             manifest = None
             with suppress(KeyError, AttributeError):
-                manifest = catalog.get(nodes[node_id].definition_id, nodes[node_id].definition_version)
+                manifest = catalog.get(
+                    nodes[node_id].definition_id, nodes[node_id].definition_version
+                )
             return node_id, _shape_error_parameter_id(manifest, str(prefix_error))
     return None, fallback_parameter_id
+
 
 ###############################################################################
 def _shape_error_is_pending(
@@ -256,6 +266,7 @@ def _shape_error_is_pending(
     if manifest.operation is not None and len(incoming) < manifest.operation.arity:
         return True
     return manifest.shape_rule.kind in {"merge_same", "concatenate"} and len(incoming) < 2
+
 
 ###############################################################################
 class ValidationService:
@@ -431,13 +442,10 @@ class ValidationService:
                     edge_id=connection.id,
                 )
             )
-        if (
-            not target_port.accepts_multiple
-            and any(
-                edge.target_node_id == connection.target_node_id
-                and edge.target_port_id == connection.target_port_id
-                for edge in graph.edges
-            )
+        if not target_port.accepts_multiple and any(
+            edge.target_node_id == connection.target_node_id
+            and edge.target_port_id == connection.target_port_id
+            for edge in graph.edges
         ):
             diagnostics.append(
                 ValidationDiagnostic(
@@ -518,9 +526,7 @@ class ValidationService:
                     ValidationDiagnostic(
                         code="incompatible_connection_shape",
                         severity=DiagnosticSeverity.ERROR,
-                        message=(
-                            f"Cannot connect to '{target.label or target.id}': {exc}"
-                        ),
+                        message=(f"Cannot connect to '{target.label or target.id}': {exc}"),
                         node_id=target.id,
                         edge_id=connection.id,
                         parameter_id=parameter_id,
@@ -528,7 +534,9 @@ class ValidationService:
                             "source_node_id": source.id,
                             "source_port_id": source_port.id,
                             "target_port_id": target_port.id,
-                            "received_shape": source_spec.shape if source_spec is not None else None,
+                            "received_shape": source_spec.shape
+                            if source_spec is not None
+                            else None,
                             "upstream_node_id": source.id,
                             "reason": str(exc),
                         },
@@ -554,8 +562,7 @@ class ValidationService:
         blocking_diagnostics = [
             item
             for item in diagnostics
-            if item.severity
-            in {DiagnosticSeverity.ERROR, DiagnosticSeverity.COMPATIBILITY}
+            if item.severity in {DiagnosticSeverity.ERROR, DiagnosticSeverity.COMPATIBILITY}
         ]
         return ConnectionValidationResult(
             valid=not blocking_diagnostics,
@@ -604,7 +611,8 @@ class ValidationService:
                     ValidationDiagnostic(
                         code=diagnostic_code,
                         severity=DiagnosticSeverity.COMPATIBILITY,
-                        message=compatibility.reason or "The node is unavailable for the selected execution profile.",
+                        message=compatibility.reason
+                        or "The node is unavailable for the selected execution profile.",
                         node_id=node.id,
                         execution_backend=execution_backend,
                         keras_enabled=keras_enabled,

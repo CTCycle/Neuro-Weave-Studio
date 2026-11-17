@@ -26,7 +26,6 @@ from validation.safe_expression import normalize_index_expression, validate_safe
 
 ###############################################################################
 class PyTorchSourceExporter(SourceExporter):
-
     # -------------------------------------------------------------------------
     @staticmethod
     def _summary_map(ir: CanonicalModelIR) -> dict[str, TensorSpec]:
@@ -98,7 +97,9 @@ class PyTorchSourceExporter(SourceExporter):
 
     # -------------------------------------------------------------------------
     @staticmethod
-    def _spatial_pairs(parameters: dict[str, Any], key: str, dimensions: int) -> tuple[tuple[int, int], ...]:
+    def _spatial_pairs(
+        parameters: dict[str, Any], key: str, dimensions: int
+    ) -> tuple[tuple[int, int], ...]:
         value = parameters.get(key)
         if not isinstance(value, list) or len(cast(list[Any], value)) != dimensions:
             raise ValueError(f"PyTorch {key} expects {dimensions} pairs")
@@ -107,7 +108,10 @@ class PyTorchSourceExporter(SourceExporter):
             if (
                 not isinstance(item, list)
                 or len(cast(list[Any], item)) != 2
-                or any(not isinstance(entry, int) or isinstance(entry, bool) or entry < 0 for entry in cast(list[Any], item))
+                or any(
+                    not isinstance(entry, int) or isinstance(entry, bool) or entry < 0
+                    for entry in cast(list[Any], item)
+                )
             ):
                 raise ValueError(f"PyTorch {key} expects non-negative pairs")
             pair = cast(list[Any], item)
@@ -188,7 +192,9 @@ class PyTorchSourceExporter(SourceExporter):
         ]
 
         optimizer_value = compilation.optimizer
-        optimizer_option = pytorch_compilation_option(compilation_catalog.optimizers, optimizer_value.id)
+        optimizer_option = pytorch_compilation_option(
+            compilation_catalog.optimizers, optimizer_value.id
+        )
         optimizer_class = optimizer_option.implementations["pytorch"].adapter.rsplit(".", 1)[-1]  # type: ignore[union-attr]
         resolved_losses: dict[str, tuple[str, str]] = {}
         resolved_metrics: dict[str, list[tuple[str, str]]] = {}
@@ -215,7 +221,9 @@ class PyTorchSourceExporter(SourceExporter):
                     if not isinstance(metric_value, CompilationObject):
                         continue
                     metric_id = metric_value.id
-                    metric_option = pytorch_compilation_option(compilation_catalog.metrics, metric_id)
+                    metric_option = pytorch_compilation_option(
+                        compilation_catalog.metrics, metric_id
+                    )
                     metric_adapter = metric_option.implementations["pytorch"].adapter
                     if metric_adapter is None:
                         raise ValueError(f"No PyTorch metric adapter registered for {metric_id}")
@@ -232,10 +240,7 @@ class PyTorchSourceExporter(SourceExporter):
             for output_id, value in loss_configurations.items()
         }
         metric_payload = {
-            output_id: [
-                {"id": value.id, "parameters": dict(value.parameters)}
-                for value in values
-            ]
+            output_id: [{"id": value.id, "parameters": dict(value.parameters)} for value in values]
             for output_id, values in metric_configurations.items()
         }
         loss_ids_payload = {
@@ -246,8 +251,7 @@ class PyTorchSourceExporter(SourceExporter):
             for output_id, values in resolved_metrics.items()
         }
         loss_parameters_payload = {
-            output_id: dict(value.parameters)
-            for output_id, value in loss_configurations.items()
+            output_id: dict(value.parameters) for output_id, value in loss_configurations.items()
         }
         metric_parameters_payload = {
             output_id: [dict(value.parameters) for value in values]
@@ -419,7 +423,9 @@ class PyTorchSourceExporter(SourceExporter):
                 shape = params.get("shape", [1])
                 dtype = params.get("dtype", "float32")
                 initializer = params.get("initializer", "zeros")
-                expression = f"_initialize({tuple(shape)!r}, {initializer!r}, getattr(torch, {dtype!r}))"
+                expression = (
+                    f"_initialize({tuple(shape)!r}, {initializer!r}, getattr(torch, {dtype!r}))"
+                )
                 if bool(params.get("trainable", True)):
                     lines.append(
                         f"        self.{name} = nn.Parameter({expression}, requires_grad=True)"
@@ -431,14 +437,21 @@ class PyTorchSourceExporter(SourceExporter):
                     raise ValueError(f"PyTorch PReLU node {node.id} requires a known input shape")
                 alpha_shape = list(source_spec.shape[1:])
                 if not all(isinstance(value, int) for value in alpha_shape):
-                    raise ValueError(f"PyTorch PReLU node {node.id} requires known input dimensions")
+                    raise ValueError(
+                        f"PyTorch PReLU node {node.id} requires known input dimensions"
+                    )
                 shared_axes = params.get("shared_axes")
                 if shared_axes is not None:
                     if not isinstance(shared_axes, list):
                         raise ValueError("PyTorch PReLU shared_axes must be a list or null")
                     for shared_axis in cast(list[Any], shared_axes):
-                        if not isinstance(shared_axis, int) or not 1 <= shared_axis < source_spec.rank:
-                            raise ValueError("PyTorch PReLU shared_axes must contain non-batch axes")
+                        if (
+                            not isinstance(shared_axis, int)
+                            or not 1 <= shared_axis < source_spec.rank
+                        ):
+                            raise ValueError(
+                                "PyTorch PReLU shared_axes must contain non-batch axes"
+                            )
                         alpha_shape[shared_axis - 1] = 1
                 lines.append(
                     f"        self.{name}_alpha = nn.Parameter(_initialize({alpha_shape!r}, {params.get('alpha_initializer', 'zeros')!r}, torch.float32))"
@@ -446,11 +459,15 @@ class PyTorchSourceExporter(SourceExporter):
                 lines.append(f"        self.{name}_alpha_broadcast = {(1, *alpha_shape)!r}")
             elif definition == "layer.rms_norm":
                 if source_spec is None:
-                    raise ValueError(f"PyTorch RMSNormalization node {node.id} requires a known input shape")
+                    raise ValueError(
+                        f"PyTorch RMSNormalization node {node.id} requires a known input shape"
+                    )
                 axis = self._axis(params.get("axis", -1), source_spec.rank)
                 dimension = self._static_dimension(source_spec, axis)
                 if dimension is None:
-                    raise ValueError(f"PyTorch RMSNormalization node {node.id} requires a known normalized dimension")
+                    raise ValueError(
+                        f"PyTorch RMSNormalization node {node.id} requires a known normalized dimension"
+                    )
                 broadcast = [1] * source_spec.rank
                 broadcast[axis] = -1
                 lines.append(
@@ -458,25 +475,39 @@ class PyTorchSourceExporter(SourceExporter):
                 )
                 lines.append(f"        self.{name}_axis = {axis}")
                 lines.append(f"        self.{name}_broadcast = {tuple(broadcast)!r}")
-                lines.append(f"        self.{name}_epsilon = {float(params.get('epsilon', 1e-6))!r}")
+                lines.append(
+                    f"        self.{name}_epsilon = {float(params.get('epsilon', 1e-6))!r}"
+                )
             elif definition == "layer.unit_norm":
                 if source_spec is None:
-                    raise ValueError(f"PyTorch UnitNormalization node {node.id} requires a known input rank")
-                lines.append(f"        self.{name}_axis = {self._axis(params.get('axis', -1), source_spec.rank)}")
+                    raise ValueError(
+                        f"PyTorch UnitNormalization node {node.id} requires a known input rank"
+                    )
+                lines.append(
+                    f"        self.{name}_axis = {self._axis(params.get('axis', -1), source_spec.rank)}"
+                )
             elif definition == "layer.group_norm":
                 if source_spec is None:
-                    raise ValueError(f"PyTorch GroupNormalization node {node.id} requires a known input shape")
+                    raise ValueError(
+                        f"PyTorch GroupNormalization node {node.id} requires a known input shape"
+                    )
                 rank = source_spec.rank
                 axis = self._axis(params.get("axis", -1), rank)
                 channels = self._static_dimension(source_spec, axis)
                 groups = int(params.get("groups", 32))
                 if channels is None:
-                    raise ValueError(f"PyTorch GroupNormalization node {node.id} requires a known channel dimension")
+                    raise ValueError(
+                        f"PyTorch GroupNormalization node {node.id} requires a known channel dimension"
+                    )
                 if channels % groups != 0:
-                    raise ValueError("PyTorch GroupNormalization channels must be divisible by groups")
+                    raise ValueError(
+                        "PyTorch GroupNormalization channels must be divisible by groups"
+                    )
                 lines.append(f"        self.{name}_axis = {axis}")
                 lines.append(f"        self.{name}_groups = {groups}")
-                lines.append(f"        self.{name}_epsilon = {float(params.get('epsilon', 0.001))!r}")
+                lines.append(
+                    f"        self.{name}_epsilon = {float(params.get('epsilon', 0.001))!r}"
+                )
                 lines.append(
                     f"        self.{name}_gamma = nn.Parameter(_initialize([{channels}], {params.get('gamma_initializer', 'ones')!r}, torch.float32))"
                     if bool(params.get("scale", True))
@@ -574,18 +605,28 @@ class PyTorchSourceExporter(SourceExporter):
                 )
             elif definition == "conv.depthwise":
                 if source_spec is None:
-                    raise ValueError(f"PyTorch depthwise node {node.id} requires a known input shape")
+                    raise ValueError(
+                        f"PyTorch depthwise node {node.id} requires a known input shape"
+                    )
                 dimensions = int(params.get("dimensions", 2))
                 if dimensions not in {1, 2} or source_spec.rank != dimensions + 2:
-                    raise ValueError(f"PyTorch depthwise node {node.id} expects a rank {dimensions + 2} input")
+                    raise ValueError(
+                        f"PyTorch depthwise node {node.id} expects a rank {dimensions + 2} input"
+                    )
                 data_format = str(params.get("data_format", "channels_last"))
                 channel_index = dimensions + 1 if data_format == "channels_last" else 1
                 input_channels = self._static_dimension(source_spec, channel_index)
                 if input_channels is None:
-                    raise ValueError(f"PyTorch depthwise node {node.id} requires known input channels")
-                kernel_size = self._spatial_values(params, "kernel_size", dimensions, [3] * dimensions)
+                    raise ValueError(
+                        f"PyTorch depthwise node {node.id} requires known input channels"
+                    )
+                kernel_size = self._spatial_values(
+                    params, "kernel_size", dimensions, [3] * dimensions
+                )
                 strides = self._spatial_values(params, "strides", dimensions, [1] * dimensions)
-                dilation = self._spatial_values(params, "dilation_rate", dimensions, [1] * dimensions)
+                dilation = self._spatial_values(
+                    params, "dilation_rate", dimensions, [1] * dimensions
+                )
                 depth_multiplier = int(params.get("depth_multiplier", 1))
                 module = f"nn.Conv{dimensions}d"
                 output_channels = input_channels * depth_multiplier
@@ -594,18 +635,28 @@ class PyTorchSourceExporter(SourceExporter):
                 )
             elif definition == "conv.separable":
                 if source_spec is None:
-                    raise ValueError(f"PyTorch separable node {node.id} requires a known input shape")
+                    raise ValueError(
+                        f"PyTorch separable node {node.id} requires a known input shape"
+                    )
                 dimensions = int(params.get("dimensions", 2))
                 if dimensions not in {1, 2} or source_spec.rank != dimensions + 2:
-                    raise ValueError(f"PyTorch separable node {node.id} expects a rank {dimensions + 2} input")
+                    raise ValueError(
+                        f"PyTorch separable node {node.id} expects a rank {dimensions + 2} input"
+                    )
                 data_format = str(params.get("data_format", "channels_last"))
                 channel_index = dimensions + 1 if data_format == "channels_last" else 1
                 input_channels = self._static_dimension(source_spec, channel_index)
                 if input_channels is None:
-                    raise ValueError(f"PyTorch separable node {node.id} requires known input channels")
-                kernel_size = self._spatial_values(params, "kernel_size", dimensions, [3] * dimensions)
+                    raise ValueError(
+                        f"PyTorch separable node {node.id} requires known input channels"
+                    )
+                kernel_size = self._spatial_values(
+                    params, "kernel_size", dimensions, [3] * dimensions
+                )
                 strides = self._spatial_values(params, "strides", dimensions, [1] * dimensions)
-                dilation = self._spatial_values(params, "dilation_rate", dimensions, [1] * dimensions)
+                dilation = self._spatial_values(
+                    params, "dilation_rate", dimensions, [1] * dimensions
+                )
                 depth_multiplier = int(params.get("depth_multiplier", 1))
                 filters = int(params.get("filters", 32))
                 depth_channels = input_channels * depth_multiplier
@@ -618,23 +669,35 @@ class PyTorchSourceExporter(SourceExporter):
                 )
             elif definition == "conv.transposed":
                 if source_spec is None:
-                    raise ValueError(f"PyTorch transposed convolution node {node.id} requires a known input shape")
+                    raise ValueError(
+                        f"PyTorch transposed convolution node {node.id} requires a known input shape"
+                    )
                 dimensions = int(params.get("dimensions", 2))
                 if dimensions not in {1, 2, 3} or source_spec.rank != dimensions + 2:
-                    raise ValueError(f"PyTorch transposed convolution node {node.id} expects a rank {dimensions + 2} input")
+                    raise ValueError(
+                        f"PyTorch transposed convolution node {node.id} expects a rank {dimensions + 2} input"
+                    )
                 data_format = str(params.get("data_format", "channels_last"))
                 channel_index = dimensions + 1 if data_format == "channels_last" else 1
                 input_channels = self._static_dimension(source_spec, channel_index)
                 if input_channels is None:
-                    raise ValueError(f"PyTorch transposed convolution node {node.id} requires known input channels")
-                kernel_size = self._spatial_values(params, "kernel_size", dimensions, [3] * dimensions)
+                    raise ValueError(
+                        f"PyTorch transposed convolution node {node.id} requires known input channels"
+                    )
+                kernel_size = self._spatial_values(
+                    params, "kernel_size", dimensions, [3] * dimensions
+                )
                 strides = self._spatial_values(params, "strides", dimensions, [1] * dimensions)
-                dilation = self._spatial_values(params, "dilation_rate", dimensions, [1] * dimensions)
+                dilation = self._spatial_values(
+                    params, "dilation_rate", dimensions, [1] * dimensions
+                )
                 output_padding_value = params.get("output_padding")
                 output_padding = (
                     (0,) * dimensions
                     if output_padding_value is None
-                    else self._spatial_nonnegative(params, "output_padding", dimensions, [0] * dimensions)
+                    else self._spatial_nonnegative(
+                        params, "output_padding", dimensions, [0] * dimensions
+                    )
                 )
                 filters = int(params.get("filters", 32))
                 lines.append(
@@ -738,16 +801,18 @@ class PyTorchSourceExporter(SourceExporter):
                     if merge_mode not in {"sum", "mul", "concat", "ave"}:
                         raise ValueError(f"Unsupported bidirectional merge mode: {merge_mode}")
                     if params.get("return_state", False):
-                        raise ValueError("PyTorch bidirectional export does not expose recurrent state ports")
+                        raise ValueError(
+                            "PyTorch bidirectional export does not expose recurrent state ports"
+                        )
                 if definition == "recurrent.stack":
                     if str(params.get("merge_mode", "concat")) != "concat":
                         raise ValueError("Recurrent stack merge_mode must remain concat")
                     if params.get("return_state", False):
-                        raise ValueError("PyTorch recurrent stack does not expose recurrent state ports")
+                        raise ValueError(
+                            "PyTorch recurrent stack does not expose recurrent state ports"
+                        )
                 recurrent_class = {"simple_rnn": "RNN", "lstm": "LSTM", "gru": "GRU"}[cell]
-                constructor = (
-                    f"{input_size!r}, {units!r}, batch_first=True, bias={bool(params.get('use_bias', True))!r}"
-                )
+                constructor = f"{input_size!r}, {units!r}, batch_first=True, bias={bool(params.get('use_bias', True))!r}"
                 if cell == "simple_rnn":
                     constructor += ", nonlinearity='tanh'"
                 if definition == "recurrent.bidirectional":
@@ -760,7 +825,9 @@ class PyTorchSourceExporter(SourceExporter):
                 lines.append(f"        self.{name} = nn.{recurrent_class}({constructor})")
             elif definition == "transformer.positional_encoding":
                 if source_spec is None or source_spec.rank != 3:
-                    raise ValueError(f"PyTorch positional encoding node {node.id} requires a rank-3 input")
+                    raise ValueError(
+                        f"PyTorch positional encoding node {node.id} requires a rank-3 input"
+                    )
                 if str(params.get("mode", "sinusoidal")) == "learned":
                     sequence_length = self._static_dimension(source_spec, 1)
                     feature_dimension = self._static_dimension(source_spec, 2)
@@ -782,12 +849,21 @@ class PyTorchSourceExporter(SourceExporter):
                         query_spec = binding_spec
                     elif binding.target_port_id == "context":
                         context_spec = binding_spec
-                if query_spec is None or context_spec is None or query_spec.rank != 3 or context_spec.rank != 3:
-                    raise ValueError(f"PyTorch attention node {node.id} requires rank-3 query and context inputs")
+                if (
+                    query_spec is None
+                    or context_spec is None
+                    or query_spec.rank != 3
+                    or context_spec.rank != 3
+                ):
+                    raise ValueError(
+                        f"PyTorch attention node {node.id} requires rank-3 query and context inputs"
+                    )
                 query_dimension = self._static_dimension(query_spec, -1)
                 context_dimension = self._static_dimension(context_spec, -1)
                 if query_dimension is None or context_dimension is None:
-                    raise ValueError(f"PyTorch attention node {node.id} requires known embedding dimensions")
+                    raise ValueError(
+                        f"PyTorch attention node {node.id} requires known embedding dimensions"
+                    )
                 if int(params.get("layers", 1)) != 1:
                     raise ValueError("Native PyTorch attention supports layers=1 only")
                 heads = int(params.get("num_heads", 8))
@@ -801,12 +877,16 @@ class PyTorchSourceExporter(SourceExporter):
                     output_shape = (int(raw_output_shape),)
                     output_dimension = int(raw_output_shape)
                 elif isinstance(raw_output_shape, list) and raw_output_shape:
-                    output_shape = tuple(int(value) for value in cast(list[Any] | tuple[Any, ...], raw_output_shape))
+                    output_shape = tuple(
+                        int(value) for value in cast(list[Any] | tuple[Any, ...], raw_output_shape)
+                    )
                     output_dimension = 1
                     for value in output_shape:
                         output_dimension *= value
                 else:
-                    raise ValueError(f"PyTorch attention node {node.id} has an invalid output_shape")
+                    raise ValueError(
+                        f"PyTorch attention node {node.id} has an invalid output_shape"
+                    )
                 bias = bool(params.get("use_bias", True))
                 lines.extend(
                     [
@@ -816,9 +896,15 @@ class PyTorchSourceExporter(SourceExporter):
                         f"        self.{name}_output = nn.Linear({heads * value_dimension!r}, {output_dimension!r}, bias={bias!r})",
                     ]
                 )
-            elif definition in {"transformer.encoder_block", "transformer.decoder_block", "transformer.stack"}:
+            elif definition in {
+                "transformer.encoder_block",
+                "transformer.decoder_block",
+                "transformer.stack",
+            }:
                 if source_spec is None or source_spec.rank != 3:
-                    raise ValueError(f"PyTorch {definition} node {node.id} requires a rank-3 query input")
+                    raise ValueError(
+                        f"PyTorch {definition} node {node.id} requires a rank-3 query input"
+                    )
                 if float(params.get("dropout", 0.0)) != 0.0:
                     raise ValueError("Native PyTorch transformer blocks support dropout=0 only")
                 query_dimension = self._static_dimension(source_spec, -1)
@@ -830,10 +916,14 @@ class PyTorchSourceExporter(SourceExporter):
                     definition == "transformer.decoder_block"
                     and (context_spec is None or context_spec.rank != 3)
                 ):
-                    raise ValueError(f"PyTorch {definition} node {node.id} requires known rank-3 dimensions")
+                    raise ValueError(
+                        f"PyTorch {definition} node {node.id} requires known rank-3 dimensions"
+                    )
                 context_dimension = self._static_dimension(context_spec, -1)
                 if context_dimension is None:
-                    raise ValueError(f"PyTorch {definition} node {node.id} requires a known context dimension")
+                    raise ValueError(
+                        f"PyTorch {definition} node {node.id} requires a known context dimension"
+                    )
                 layer_count = int(params.get("layers", 1))
                 if layer_count < 1:
                     raise ValueError("Transformer block layers must be positive")
@@ -881,7 +971,9 @@ class PyTorchSourceExporter(SourceExporter):
                     raise ValueError("Native PyTorch feed-forward export supports dropout=0 only")
                 input_dimension = self._static_dimension(source_spec, -1)
                 if input_dimension is None:
-                    raise ValueError(f"PyTorch feed-forward node {node.id} requires a known embedding dimension")
+                    raise ValueError(
+                        f"PyTorch feed-forward node {node.id} requires a known embedding dimension"
+                    )
                 hidden_dimension = input_dimension * int(params.get("ffn_multiplier", 4))
                 lines.extend(
                     [
@@ -952,10 +1044,7 @@ class PyTorchSourceExporter(SourceExporter):
 
             manifest = catalog.get(definition, node.definition_version)
             mapping = manifest.implementations.get("pytorch")
-            if (
-                mapping is not None
-                and emitter_registry.has_authoritative(mapping.adapter)
-            ):
+            if mapping is not None and emitter_registry.has_authoritative(mapping.adapter):
                 output_ports = [
                     port
                     for port in materialized_outputs(manifest, params)
@@ -968,9 +1057,7 @@ class PyTorchSourceExporter(SourceExporter):
                     )
                 ]
                 if not output_ports:
-                    raise ValueError(
-                        f"No enabled PyTorch output port registered for {definition}"
-                    )
+                    raise ValueError(f"No enabled PyTorch output port registered for {definition}")
                 input_expressions = {
                     f"{binding.target_port_id}:{index}": port_variables[
                         (binding.source_node_id, binding.source_port_id)
@@ -1019,7 +1106,9 @@ class PyTorchSourceExporter(SourceExporter):
                 lines.append(f"        {name} = {expression.replace('x', source, 1)}")
                 variables[item.node_id] = name
             elif definition == "merge.average":
-                lines.append(f"        {name} = torch.stack([{', '.join(source_vars)}], dim=0).sum(dim=0) / {len(source_vars)!r}")
+                lines.append(
+                    f"        {name} = torch.stack([{', '.join(source_vars)}], dim=0).sum(dim=0) / {len(source_vars)!r}"
+                )
                 variables[item.node_id] = name
             elif definition == "merge.split":
                 lines.append(
@@ -1057,7 +1146,9 @@ class PyTorchSourceExporter(SourceExporter):
                 variables[item.node_id] = name
             elif definition == "layer.prelu":
                 alpha = f"self.{name}_alpha.reshape(self.{name}_alpha_broadcast)"
-                lines.append(f"        {name} = torch.where({source} >= 0, {source}, {source} * {alpha})")
+                lines.append(
+                    f"        {name} = torch.where({source} >= 0, {source}, {source} * {alpha})"
+                )
                 variables[item.node_id] = name
             elif definition == "layer.rms_norm":
                 lines.append(
@@ -1078,7 +1169,9 @@ class PyTorchSourceExporter(SourceExporter):
                     f"        {name}_grouped = {name}_current.reshape({name}_current.shape[0], self.{name}_groups, -1)"
                 )
                 lines.append(f"        {name}_mean = {name}_grouped.mean(dim=2, keepdim=True)")
-                lines.append(f"        {name}_variance = {name}_grouped.var(dim=2, keepdim=True, unbiased=False)")
+                lines.append(
+                    f"        {name}_variance = {name}_grouped.var(dim=2, keepdim=True, unbiased=False)"
+                )
                 lines.append(
                     f"        {name}_current = (({name}_grouped - {name}_mean) / torch.sqrt({name}_variance + self.{name}_epsilon)).reshape({name}_current.shape)"
                 )
@@ -1167,9 +1260,13 @@ class PyTorchSourceExporter(SourceExporter):
             elif definition in {"conv.conv3d", "conv.depthwise", "conv.separable"}:
                 dimensions = 3 if definition == "conv.conv3d" else int(params.get("dimensions", 2))
                 data_format = str(params.get("data_format", "channels_last"))
-                kernel_size = self._spatial_values(params, "kernel_size", dimensions, [3] * dimensions)
+                kernel_size = self._spatial_values(
+                    params, "kernel_size", dimensions, [3] * dimensions
+                )
                 strides = self._spatial_values(params, "strides", dimensions, [1] * dimensions)
-                dilation = self._spatial_values(params, "dilation_rate", dimensions, [1] * dimensions)
+                dilation = self._spatial_values(
+                    params, "dilation_rate", dimensions, [1] * dimensions
+                )
                 padding = str(params.get("padding", "same"))
                 conv_input = f"{name}_input"
                 lines.append(f"        {conv_input} = {source}")
@@ -1182,7 +1279,9 @@ class PyTorchSourceExporter(SourceExporter):
                         f"        {conv_input} = _same_pad_nd({conv_input}, {kernel_size!r}, {strides!r}, 0.0, {dilation!r})"
                     )
                 if definition == "conv.separable":
-                    lines.append(f"        {name} = self.{name}_pointwise(self.{name}_depthwise({conv_input}))")
+                    lines.append(
+                        f"        {name} = self.{name}_pointwise(self.{name}_depthwise({conv_input}))"
+                    )
                 else:
                     lines.append(f"        {name} = self.{name}({conv_input})")
                 if data_format == "channels_last":
@@ -1202,7 +1301,9 @@ class PyTorchSourceExporter(SourceExporter):
                 output_padding = (
                     (0,) * dimensions
                     if output_padding_value is None
-                    else self._spatial_nonnegative(params, "output_padding", dimensions, [0] * dimensions)
+                    else self._spatial_nonnegative(
+                        params, "output_padding", dimensions, [0] * dimensions
+                    )
                 )
                 conv_input = f"{name}_input"
                 lines.append(f"        {conv_input} = {source}")
@@ -1335,7 +1436,11 @@ class PyTorchSourceExporter(SourceExporter):
                 lines.append(f"        {name}, _ = self.{name}({source})")
                 if not params.get("return_sequences", False):
                     lines.append(f"        {name} = {name}[:, -1, :]")
-            elif definition in {"transformer.encoder_block", "transformer.decoder_block", "transformer.stack"}:
+            elif definition in {
+                "transformer.encoder_block",
+                "transformer.decoder_block",
+                "transformer.stack",
+            }:
                 query = source_by_port.get("query", source)
                 context = source_by_port.get("context", query)
                 current = query
@@ -1349,7 +1454,9 @@ class PyTorchSourceExporter(SourceExporter):
                     if definition in {"transformer.encoder_block", "transformer.stack"}:
                         attention_input = f"{prefix}_attention_input"
                         if pre_norm:
-                            lines.append(f"        {attention_input} = self.{prefix}_attention_norm({current})")
+                            lines.append(
+                                f"        {attention_input} = self.{prefix}_attention_norm({current})"
+                            )
                         else:
                             lines.append(f"        {attention_input} = {current}")
                         attention = f"{prefix}_attention"
@@ -1360,12 +1467,16 @@ class PyTorchSourceExporter(SourceExporter):
                         lines.append(f"        {attention_residual} = {current} + {attention}")
                         ffn_input = f"{prefix}_ffn_input"
                         norm_name = "ffn_norm" if pre_norm else "attention_norm"
-                        lines.append(f"        {ffn_input} = self.{prefix}_{norm_name}({attention_residual})")
+                        lines.append(
+                            f"        {ffn_input} = self.{prefix}_{norm_name}({attention_residual})"
+                        )
                         current_cross = attention_residual
                     else:
                         self_input = f"{prefix}_self_input"
                         if pre_norm:
-                            lines.append(f"        {self_input} = self.{prefix}_self_norm({current})")
+                            lines.append(
+                                f"        {self_input} = self.{prefix}_self_norm({current})"
+                            )
                         else:
                             lines.append(f"        {self_input} = {current}")
                         self_attention = f"{prefix}_self_attention"
@@ -1378,10 +1489,14 @@ class PyTorchSourceExporter(SourceExporter):
                         if pre_norm:
                             lines.append(f"        {current_self} = {self_residual}")
                         else:
-                            lines.append(f"        {current_self} = self.{prefix}_self_norm({self_residual})")
+                            lines.append(
+                                f"        {current_self} = self.{prefix}_self_norm({self_residual})"
+                            )
                         cross_input = f"{prefix}_cross_input"
                         if pre_norm:
-                            lines.append(f"        {cross_input} = self.{prefix}_cross_norm({current_self})")
+                            lines.append(
+                                f"        {cross_input} = self.{prefix}_cross_norm({current_self})"
+                            )
                         else:
                             lines.append(f"        {cross_input} = {current_self}")
                         cross_attention = f"{prefix}_cross_attention"
@@ -1389,21 +1504,33 @@ class PyTorchSourceExporter(SourceExporter):
                             f"        {cross_attention} = _multi_head_attention({cross_input}, {context}, self.{prefix}_cross_query, self.{prefix}_cross_key, self.{prefix}_cross_value, self.{prefix}_cross_output, {heads}, {key_dimension}, {key_dimension}, None)"
                         )
                         cross_residual = f"{prefix}_cross_residual"
-                        lines.append(f"        {cross_residual} = {current_self} + {cross_attention}")
+                        lines.append(
+                            f"        {cross_residual} = {current_self} + {cross_attention}"
+                        )
                         current_cross = f"{prefix}_current_cross"
                         if pre_norm:
                             lines.append(f"        {current_cross} = {cross_residual}")
                         else:
-                            lines.append(f"        {current_cross} = self.{prefix}_cross_norm({cross_residual})")
+                            lines.append(
+                                f"        {current_cross} = self.{prefix}_cross_norm({cross_residual})"
+                            )
                         ffn_input = f"{prefix}_ffn_input"
                         if pre_norm:
-                            lines.append(f"        {ffn_input} = self.{prefix}_ffn_norm({current_cross})")
+                            lines.append(
+                                f"        {ffn_input} = self.{prefix}_ffn_norm({current_cross})"
+                            )
                         else:
                             lines.append(f"        {ffn_input} = {current_cross}")
-                    lines.append(f"        {prefix}_feed_forward = self.{prefix}_expand({ffn_input})")
+                    lines.append(
+                        f"        {prefix}_feed_forward = self.{prefix}_expand({ffn_input})"
+                    )
                     if activation != "linear":
-                        lines.append(f"        {prefix}_feed_forward = ({self._activation(activation)})({prefix}_feed_forward)")
-                    lines.append(f"        {prefix}_feed_forward = self.{prefix}_project({prefix}_feed_forward)")
+                        lines.append(
+                            f"        {prefix}_feed_forward = ({self._activation(activation)})({prefix}_feed_forward)"
+                        )
+                    lines.append(
+                        f"        {prefix}_feed_forward = self.{prefix}_project({prefix}_feed_forward)"
+                    )
                     current = f"{prefix}_output"
                     lines.append(f"        {current} = {current_cross} + {prefix}_feed_forward")
                     if not pre_norm:
@@ -1418,14 +1545,17 @@ class PyTorchSourceExporter(SourceExporter):
                 elif isinstance(raw_output_shape, int) and not isinstance(raw_output_shape, bool):
                     output_shape = (int(raw_output_shape),)
                 elif isinstance(raw_output_shape, (list, tuple)) and raw_output_shape:
-                    output_shape = tuple(int(value) for value in cast(list[Any] | tuple[Any, ...], raw_output_shape))
+                    output_shape = tuple(
+                        int(value) for value in cast(list[Any] | tuple[Any, ...], raw_output_shape)
+                    )
                 else:
-                    raise ValueError(f"PyTorch attention node {node.id} has an invalid output_shape")
+                    raise ValueError(
+                        f"PyTorch attention node {node.id} has an invalid output_shape"
+                    )
                 query = source_by_port.get("query", source)
                 context = source_by_port.get("context", query)
                 value_dimension = int(
-                    params.get("value_dim", params.get("key_dim", 64))
-                    or params.get("key_dim", 64)
+                    params.get("value_dim", params.get("key_dim", 64)) or params.get("key_dim", 64)
                 )
                 lines.append(
                     f"        {name} = _multi_head_attention({query}, {context}, self.{name}_query, self.{name}_key, self.{name}_value, self.{name}_output, {int(params.get('num_heads', 8))}, {int(params.get('key_dim', 64))}, {value_dimension}, {output_shape!r})"
@@ -1484,7 +1614,9 @@ class PyTorchSourceExporter(SourceExporter):
                 port_variables[(item.node_id, output_ports[0].id)] = name
                 variables[item.node_id] = name
 
-        outputs = [port_variables[(binding.node_id, binding.port_id)] for binding in ir.output_bindings]
+        outputs = [
+            port_variables[(binding.node_id, binding.port_id)] for binding in ir.output_bindings
+        ]
         result = outputs[0] if len(outputs) == 1 else "(" + ", ".join(outputs) + ")"
         trace_entries: list[str] = []
         for trace_item in ir.ordered_nodes:
@@ -1500,9 +1632,7 @@ class PyTorchSourceExporter(SourceExporter):
                 )
                 if (trace_item.node_id, port.id) in port_variables
             )
-            trace_entries.append(
-                f"{trace_item.node_id!r}: {{'outputs': {{{trace_ports}}}}}"
-            )
+            trace_entries.append(f"{trace_item.node_id!r}: {{'outputs': {{{trace_ports}}}}}")
         trace = "{" + ", ".join(trace_entries) + "}"
         lines.append(f"        if return_intermediates: return {result}, {trace}")
         lines.append(f"        return {result}")
@@ -1529,9 +1659,10 @@ class PyTorchSourceExporter(SourceExporter):
             for option in (*compilation_catalog.losses, *compilation_catalog.metrics)
             if option.origin == "custom"
         }
-        for identifier, _adapter in [*resolved_losses.values(), *[
-            item for values in resolved_metrics.values() for item in values
-        ]]:
+        for identifier, _adapter in [
+            *resolved_losses.values(),
+            *[item for values in resolved_metrics.values() for item in values],
+        ]:
             custom_option = referenced_options.get(identifier)
             if custom_option is None:
                 continue
