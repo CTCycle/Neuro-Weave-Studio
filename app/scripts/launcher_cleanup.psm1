@@ -1,6 +1,13 @@
 Set-StrictMode -Version Latest
 $script:DiscoveryFailures = [Collections.Generic.List[string]]::new()
 $script:DiscoverySkipped = [Collections.Generic.List[string]]::new()
+$script:TargetIndex = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+
+function Test-NwIsMissingError {
+    param([Management.Automation.ErrorRecord]$ErrorRecord)
+    $cause = if ($ErrorRecord.Exception.InnerException) { $ErrorRecord.Exception.InnerException } else { $ErrorRecord.Exception }
+    return ($cause -is [IO.FileNotFoundException] -or $cause -is [IO.DirectoryNotFoundException])
+}
 
 function Test-NwPathWithin {
     param([string]$Child, [string]$Parent)
@@ -21,8 +28,24 @@ function Add-NwCleanupTarget {
     )
     if ([string]::IsNullOrWhiteSpace($Path)) { return }
     try { $fullPath = [IO.Path]::GetFullPath($Path) } catch { return }
-    if (@($Targets | Where-Object { $_.Path -ieq $fullPath }).Count -eq 0) {
+    # $script:TargetIndex mirrors $Targets (reset per plan) so de-duplication is O(1).
+    if ($script:TargetIndex.Add($fullPath)) {
         $Targets.Add([pscustomobject]@{ Path = $fullPath; Scope = $Scope; Kind = $Kind; Reason = $Reason })
+    }
+}
+
+# Lists a directory with .NET APIs; returns $null (after recording why) when it is a reparse point or unreadable.
+function Get-NwDirectoryChildren {
+    param([string]$Path)
+    try {
+        if (([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            $script:DiscoverySkipped.Add("$Path (symbolic link or junction; not traversed)")
+            return $null
+        }
+        return ,[IO.DirectoryInfo]::new($Path).GetFileSystemInfos()
+    } catch {
+        $script:DiscoveryFailures.Add("$Path ($($_.Exception.Message))")
+        return $null
     }
 }
 
@@ -34,23 +57,14 @@ function Get-NwTreeEntries {
     $pending.Push([IO.Path]::GetFullPath($Root))
     while ($pending.Count -gt 0) {
         $current = $pending.Pop()
-        try {
-            $item = Get-Item -LiteralPath $current -Force -ErrorAction Stop
-            if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-                $script:DiscoverySkipped.Add("$current (symbolic link or junction; not traversed)")
-                continue
-            }
-            $children = @(Get-ChildItem -LiteralPath $current -Force -ErrorAction Stop)
-        } catch {
-            $script:DiscoveryFailures.Add("$current ($($_.Exception.Message))")
-            continue
-        }
+        $children = Get-NwDirectoryChildren -Path $current
+        if ($null -eq $children) { continue }
         foreach ($child in $children) {
             if (($child.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
                 $script:DiscoverySkipped.Add("$($child.FullName) (symbolic link or junction; not traversed)")
                 continue
             }
-            if ($child.PSIsContainer) {
+            if ($child -is [IO.DirectoryInfo]) {
                 if ($child.Name -in @('__pycache__', '.pytest_cache', '.ruff_cache', '.vite', 'htmlcov', 'coverage')) {
                     $found.Add([pscustomobject]@{ Path = $child.FullName; Kind = 'Directory' })
                     continue
@@ -74,24 +88,14 @@ function Get-NwLogFiles {
     $pending.Push([pscustomobject]@{ Path = [IO.Path]::GetFullPath($Root); Depth = 0 })
     while ($pending.Count -gt 0) {
         $entry = $pending.Pop()
-        $current = $entry.Path
-        try {
-            $item = Get-Item -LiteralPath $current -Force -ErrorAction Stop
-            if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-                $script:DiscoverySkipped.Add("$current (symbolic link or junction; not traversed)")
-                continue
-            }
-            $children = @(Get-ChildItem -LiteralPath $current -Force -ErrorAction Stop)
-        } catch {
-            $script:DiscoveryFailures.Add("$current ($($_.Exception.Message))")
-            continue
-        }
+        $children = Get-NwDirectoryChildren -Path $entry.Path
+        if ($null -eq $children) { continue }
         foreach ($child in $children) {
             if (($child.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
                 $script:DiscoverySkipped.Add("$($child.FullName) (symbolic link or junction; not traversed)")
                 continue
             }
-            if ($child.PSIsContainer) {
+            if ($child -is [IO.DirectoryInfo]) {
                 if ($ExactNames.Count -eq 0 -or $entry.Depth -eq 0) {
                     $pending.Push([pscustomobject]@{ Path = $child.FullName; Depth = $entry.Depth + 1 })
                 }
@@ -134,40 +138,43 @@ function Get-NwFrontendCacheDirectories {
     param([string]$Root)
     $found = [Collections.Generic.List[string]]::new()
     if (-not (Test-Path -LiteralPath $Root -PathType Container)) { return @() }
+    $scanRoot = [IO.Path]::GetFullPath($Root)
+    try {
+        if (([IO.File]::GetAttributes($scanRoot) -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            $script:DiscoverySkipped.Add("$scanRoot (symbolic link or junction; not traversed)")
+            return @()
+        }
+    } catch {
+        $script:DiscoveryFailures.Add("$scanRoot ($($_.Exception.Message))")
+        return @()
+    }
     $pending = [Collections.Generic.Stack[string]]::new()
-    $pending.Push([IO.Path]::GetFullPath($Root))
+    $pending.Push($scanRoot)
     while ($pending.Count -gt 0) {
         $current = $pending.Pop()
+        # Directories carry the attributes from their parent's listing; only the scan root is stat'ed.
         try {
-            $attributes = [IO.File]::GetAttributes($current)
-            if (($attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-                $script:DiscoverySkipped.Add("$current (symbolic link or junction; not traversed)")
-                continue
-            }
-            $directories = @([IO.Directory]::EnumerateDirectories($current))
+            $directories = [IO.DirectoryInfo]::new($current).GetDirectories()
         } catch {
             $script:DiscoveryFailures.Add("$current ($($_.Exception.Message))")
             continue
         }
         foreach ($directory in $directories) {
-            try {
-                $attributes = [IO.File]::GetAttributes($directory)
-                if (($attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-                    $script:DiscoverySkipped.Add("$directory (symbolic link or junction; not traversed)")
-                    continue
-                }
-                $name = [IO.Path]::GetFileName($directory)
-                if ($name -in @('.cache', '.vite')) {
-                    $found.Add($directory)
-                    continue
-                }
-                if ($name -eq '.angular') {
-                    $angularCache = Join-Path $directory 'cache'
-                    if (Test-Path -LiteralPath $angularCache -PathType Container) { $found.Add($angularCache) }
-                    continue
-                }
-                $pending.Push($directory)
-            } catch { $script:DiscoveryFailures.Add("$directory ($($_.Exception.Message))") }
+            if (($directory.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+                $script:DiscoverySkipped.Add("$($directory.FullName) (symbolic link or junction; not traversed)")
+                continue
+            }
+            $name = $directory.Name
+            if ($name -in @('.cache', '.vite')) {
+                $found.Add($directory.FullName)
+                continue
+            }
+            if ($name -eq '.angular') {
+                $angularCache = Join-Path $directory.FullName 'cache'
+                if (Test-Path -LiteralPath $angularCache -PathType Container) { $found.Add($angularCache) }
+                continue
+            }
+            $pending.Push($directory.FullName)
         }
     }
     return @($found)
@@ -182,6 +189,7 @@ function New-NwCleanupPlan {
 
     $script:DiscoveryFailures.Clear()
     $script:DiscoverySkipped.Clear()
+    $script:TargetIndex.Clear()
     $targets = [Collections.Generic.List[object]]::new()
     $repo = [IO.Path]::GetFullPath($Paths.RepoRoot)
     $resource = [IO.Path]::GetFullPath($Paths.ResourceRoot)
@@ -282,11 +290,10 @@ function Test-NwReparseAncestor {
     param([string]$Path)
     $current = [IO.Path]::GetFullPath($Path)
     while ($current) {
-        if (Test-Path -LiteralPath $current) {
-            try {
-                $item = Get-Item -LiteralPath $current -Force -ErrorAction Stop
-                if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return $current }
-            } catch { return $current }
+        try {
+            if (([IO.File]::GetAttributes($current) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return $current }
+        } catch {
+            if (-not (Test-NwIsMissingError -ErrorRecord $_)) { return $current }
         }
         $parent = [IO.Path]::GetDirectoryName($current.TrimEnd('\'))
         if (-not $parent -or $parent -ieq $current) { break }
@@ -360,36 +367,59 @@ function Assert-NwCleanupTarget {
     return $full
 }
 
+# Native deletes avoid Remove-Item's per-call provider cost; directories are already empty when removed.
+function Remove-NwFilesystemEntry {
+    param([string]$Path, [IO.FileAttributes]$Attributes)
+    if (($Attributes -band [IO.FileAttributes]::ReadOnly) -ne 0) {
+        [IO.File]::SetAttributes($Path, $Attributes -band (-bnot [IO.FileAttributes]::ReadOnly))
+    }
+    if (($Attributes -band [IO.FileAttributes]::Directory) -ne 0) { [IO.Directory]::Delete($Path, $false) } else { [IO.File]::Delete($Path) }
+}
+
 function Remove-NwTargetSafely {
     param([string]$Path)
     $removedCount = 0
     $skipped = [Collections.Generic.List[string]]::new()
     $failed = [Collections.Generic.List[string]]::new()
     $root = [IO.Path]::GetFullPath($Path)
+    $rootPrefix = $root.TrimEnd('\') + '\'
+    try { $rootAttributes = [IO.File]::GetAttributes($root) }
+    catch {
+        if (Test-NwIsMissingError -ErrorRecord $_) { $skipped.Add("$root (not present)") }
+        else { $failed.Add("$root ($($_.Exception.Message))") }
+        return [pscustomobject]@{ RemovedCount = 0; Skipped = @($skipped); Failed = @($failed) }
+    }
+    # Children carry the attributes returned by enumeration, so no entry is stat'ed twice.
     $stack = [Collections.Generic.Stack[object]]::new()
-    $stack.Push([pscustomobject]@{ Path = $root; Visited = $false })
+    $stack.Push([pscustomobject]@{ Path = $root; Attributes = $rootAttributes; Visited = $false })
     while ($stack.Count -gt 0) {
         $entry = $stack.Pop()
-        if (-not (Test-NwPathWithin -Child $entry.Path -Parent $root)) {
+        if (-not ($entry.Path -ieq $root -or $entry.Path.StartsWith($rootPrefix, [StringComparison]::OrdinalIgnoreCase))) {
             $failed.Add("$($entry.Path) (escaped target root)"); continue
         }
-        if (-not (Test-Path -LiteralPath $entry.Path)) { $skipped.Add("$($entry.Path) (not present)"); continue }
-        try { $item = Get-Item -LiteralPath $entry.Path -Force -ErrorAction Stop }
-        catch { $failed.Add("$($entry.Path) ($($_.Exception.Message))"); continue }
-        if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+        $attributes = $entry.Attributes
+        if (($attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
             $skipped.Add("$($entry.Path) (symbolic link or junction)"); continue
         }
-        if ($item.PSIsContainer -and -not $entry.Visited) {
-            try { $children = @(Get-ChildItem -LiteralPath $entry.Path -Force -ErrorAction Stop) }
-            catch { $failed.Add("$($entry.Path) ($($_.Exception.Message))"); continue }
-            $stack.Push([pscustomobject]@{ Path = $entry.Path; Visited = $true })
-            foreach ($child in $children) { $stack.Push([pscustomobject]@{ Path = $child.FullName; Visited = $false }) }
+        $isDirectory = ($attributes -band [IO.FileAttributes]::Directory) -ne 0
+        if ($isDirectory -and -not $entry.Visited) {
+            try { $children = [IO.DirectoryInfo]::new($entry.Path).GetFileSystemInfos() }
+            catch {
+                if (Test-NwIsMissingError -ErrorRecord $_) { $skipped.Add("$($entry.Path) (not present)") }
+                else { $failed.Add("$($entry.Path) ($($_.Exception.Message))") }
+                continue
+            }
+            $stack.Push([pscustomobject]@{ Path = $entry.Path; Attributes = $attributes; Visited = $true })
+            foreach ($child in $children) { $stack.Push([pscustomobject]@{ Path = $child.FullName; Attributes = $child.Attributes; Visited = $false }) }
             continue
         }
         try {
-            Remove-Item -LiteralPath $entry.Path -Force -Confirm:$false -ErrorAction Stop
+            Remove-NwFilesystemEntry -Path $entry.Path -Attributes $attributes
             $removedCount++
-        } catch { $failed.Add("$($entry.Path) ($($_.Exception.Message))") }
+        } catch {
+            if (Test-NwIsMissingError -ErrorRecord $_) { $skipped.Add("$($entry.Path) (not present)") }
+            else { $failed.Add("$($entry.Path) ($($_.Exception.Message))") }
+        }
     }
     return [pscustomobject]@{ RemovedCount = $removedCount; Skipped = @($skipped); Failed = @($failed) }
 }

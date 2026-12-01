@@ -248,7 +248,7 @@ Describe 'NeuroWeave launcher cleanup' {
         $available = Join-Path $script:Fixture.ResourceRoot 'runtime\available.log'
         Write-CleanupFixtureFile -Path $denied
         Write-CleanupFixtureFile -Path $available
-        Mock -CommandName Remove-Item -MockWith { throw [UnauthorizedAccessException]::new('access denied') } -ParameterFilter { $LiteralPath -like '*denied.log' } -ModuleName launcher_cleanup
+        Mock -CommandName Remove-NwFilesystemEntry -MockWith { throw [UnauthorizedAccessException]::new('access denied') } -ParameterFilter { $Path -like '*denied.log' } -ModuleName launcher_cleanup
         $plan = [pscustomobject]@{
             Operation = 'CleanLogs'
             RepositoryRoot = $script:Fixture.RepoRoot
