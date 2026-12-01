@@ -44,7 +44,7 @@ function Get-NwDirectoryChildren {
         }
         return ,[IO.DirectoryInfo]::new($Path).GetFileSystemInfos()
     } catch {
-        $script:DiscoveryFailures.Add("$Path ($($_.Exception.Message))")
+        $script:DiscoveryFailures.Add("$Path ($($_.Exception.GetBaseException().Message))")
         return $null
     }
 }
@@ -145,7 +145,7 @@ function Get-NwFrontendCacheDirectories {
             return @()
         }
     } catch {
-        $script:DiscoveryFailures.Add("$scanRoot ($($_.Exception.Message))")
+        $script:DiscoveryFailures.Add("$scanRoot ($($_.Exception.GetBaseException().Message))")
         return @()
     }
     $pending = [Collections.Generic.Stack[string]]::new()
@@ -156,7 +156,7 @@ function Get-NwFrontendCacheDirectories {
         try {
             $directories = [IO.DirectoryInfo]::new($current).GetDirectories()
         } catch {
-            $script:DiscoveryFailures.Add("$current ($($_.Exception.Message))")
+            $script:DiscoveryFailures.Add("$current ($($_.Exception.GetBaseException().Message))")
             continue
         }
         foreach ($directory in $directories) {
@@ -386,7 +386,7 @@ function Remove-NwTargetSafely {
     try { $rootAttributes = [IO.File]::GetAttributes($root) }
     catch {
         if (Test-NwIsMissingError -ErrorRecord $_) { $skipped.Add("$root (not present)") }
-        else { $failed.Add("$root ($($_.Exception.Message))") }
+        else { $failed.Add("$root ($($_.Exception.GetBaseException().Message))") }
         return [pscustomobject]@{ RemovedCount = 0; Skipped = @($skipped); Failed = @($failed) }
     }
     # Children carry the attributes returned by enumeration, so no entry is stat'ed twice.
@@ -406,7 +406,7 @@ function Remove-NwTargetSafely {
             try { $children = [IO.DirectoryInfo]::new($entry.Path).GetFileSystemInfos() }
             catch {
                 if (Test-NwIsMissingError -ErrorRecord $_) { $skipped.Add("$($entry.Path) (not present)") }
-                else { $failed.Add("$($entry.Path) ($($_.Exception.Message))") }
+                else { $failed.Add("$($entry.Path) ($($_.Exception.GetBaseException().Message))") }
                 continue
             }
             $stack.Push([pscustomobject]@{ Path = $entry.Path; Attributes = $attributes; Visited = $true })
@@ -418,7 +418,7 @@ function Remove-NwTargetSafely {
             $removedCount++
         } catch {
             if (Test-NwIsMissingError -ErrorRecord $_) { $skipped.Add("$($entry.Path) (not present)") }
-            else { $failed.Add("$($entry.Path) ($($_.Exception.Message))") }
+            else { $failed.Add("$($entry.Path) ($($_.Exception.GetBaseException().Message))") }
         }
     }
     return [pscustomobject]@{ RemovedCount = $removedCount; Skipped = @($skipped); Failed = @($failed) }
