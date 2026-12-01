@@ -516,6 +516,25 @@ def test_project_json_export_import_preserves_editable_graph(
 
 
 ###############################################################################
+@pytest.mark.parametrize(
+    "example",
+    sorted((Path(__file__).resolve().parents[2] / "examples").glob("*.json")),
+    ids=lambda path: path.stem,
+)
+def test_shipped_examples_import_through_project_import(
+    client: httpx2.Client, example: Path
+) -> None:
+    imported = client.post(
+        "/api/projects/import",
+        content=example.read_bytes(),
+        headers={"content-type": "application/json"},
+    )
+
+    assert imported.status_code == 201, imported.text
+    assert imported.json()["validation_status"] == "valid"
+
+
+###############################################################################
 def test_update_rolls_back_metadata_and_revision_when_graph_persistence_fails(
     client: httpx2.Client,
     monkeypatch: pytest.MonkeyPatch,

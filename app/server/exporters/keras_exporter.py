@@ -251,6 +251,11 @@ class KerasSourceExporter(SourceExporter):
             return cls._custom_function_name(option)
         if implementation is None:
             raise ValueError(f"No Keras symbol registered for {option.id}")
+        if implementation.adapter == "accuracy":
+            # Keras resolves the string to binary, categorical, or sparse
+            # accuracy from the loss and target shape, matching the native
+            # exporters' task-aware accuracy.
+            return "'accuracy'"
         if implementation.adapter == "prediction_mean":
             return "PredictionAggregateMetric(mode='mean', name='prediction_mean')"
         if implementation.adapter == "prediction_sum":

@@ -27,7 +27,7 @@ from domain.graph import (
     ModelGraph,
     NodeInstance,
     Position,
-    ProjectCreate,
+    ProjectExportBundle,
 )
 from domain.jobs import JobResponse, JobSubmitRequest, ModelExportOperation, SmokeInferenceOperation
 from domain.runtime import WorkerConfiguration
@@ -281,7 +281,12 @@ def test_generated_keras_source_executes_and_compiles(tmp_path: Path) -> None:
             keras=_keras_configuration(
                 compilation=CompilationPlan(
                     losses={"__default__": CompilationObject(id="categorical_crossentropy")},
-                    metrics={"__default__": [CompilationObject(id="categorical_accuracy")]},
+                    metrics={
+                        "__default__": [
+                            CompilationObject(id="accuracy"),
+                            CompilationObject(id="categorical_accuracy"),
+                        ]
+                    },
                 ),
             ),
         ),
@@ -298,24 +303,32 @@ def test_generated_keras_source_executes_and_compiles(tmp_path: Path) -> None:
         ),
     )
     assert "loss=keras.losses.CategoricalCrossentropy()" in source
+    assert "keras.metrics.Accuracy(" not in source
     source_path = tmp_path / "generated_model.py"
     source_path.write_text(source, encoding="utf-8")
 
     environment = os.environ.copy()
     environment["KERAS_BACKEND"] = keras_backend_value(backend)
-    command = [
-        sys.executable,
-        "-c",
-        (
-            "import importlib.util; "
-            f"spec=importlib.util.spec_from_file_location('generated_model', r'{source_path}'); "
-            "module=importlib.util.module_from_spec(spec); "
-            "spec.loader.exec_module(module); "
-            "model=module.build_model(); "
-            "assert model.output_shape == (None, 2); "
-            "assert model.optimizer is not None"
-        ),
-    ]
+    # The default accuracy metric must score one-hot classification like
+    # categorical accuracy, not as exact equality of probabilities.
+    script = "\n".join(
+        [
+            "import importlib.util",
+            "import numpy as np",
+            f"spec=importlib.util.spec_from_file_location('generated_model', r'{source_path}')",
+            "module=importlib.util.module_from_spec(spec)",
+            "spec.loader.exec_module(module)",
+            "model=module.build_model()",
+            "assert model.output_shape == (None, 2)",
+            "assert model.optimizer is not None",
+            "x=np.random.default_rng(0).random((128, 4)).astype('float32')",
+            "y=np.eye(2, dtype='float32')[(x[:, 0] > x[:, 1]).astype(int)]",
+            "scores=model.evaluate(x, y, verbose=0, return_dict=True)",
+            "assert scores['categorical_accuracy'] > 0, scores",
+            "assert abs(scores['accuracy'] - scores['categorical_accuracy']) < 1e-6, scores",
+        ]
+    )
+    command = [sys.executable, "-c", script]
     completed = subprocess.run(
         command,
         env=environment,
@@ -553,9 +566,9 @@ EXAMPLES_ROOT = Path(__file__).resolve().parents[2] / "examples"
 def test_representative_example_projects_validate_and_generate_parseable_source(
     filename: str,
 ) -> None:
-    project = ProjectCreate.model_validate_json(
+    project = ProjectExportBundle.model_validate_json(
         (EXAMPLES_ROOT / filename).read_text(encoding="utf-8")
-    )
+    ).project
     catalog = get_node_catalog()
     service = CompilationService(catalog, ValidationService(catalog))
 
