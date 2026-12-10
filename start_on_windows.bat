@@ -1,4 +1,4 @@
 @echo off
 setlocal
-pwsh.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0setup_and_maintenance.ps1" -Launch
+pwsh.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0setup_and_maintenance.ps1" -Launch %*
 exit /b %ERRORLEVEL%

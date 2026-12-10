@@ -149,7 +149,7 @@ def test_environment_fast_path_and_lightweight_dependency_probe() -> None:
     assert "ToBase64String([Text.Encoding]::UTF8.GetBytes($metadataProbe))" in dependencies
     assert "exec(base64.b64decode('$encodedProbe'))" in dependencies
     assert "& $venvPython -c $metadataProbe" not in dependencies
-    assert "Test-FrontendDependencyCurrent" in dependencies
+    assert "Test-FrontendDependenciesReady" in dependencies
 
 
 ###############################################################################
@@ -220,7 +220,9 @@ def test_frontend_dependency_and_build_state_contracts_are_deterministic() -> No
     assert sync.index("& $npm ci") < sync.index("Write-FrontendDependencyState")
     assert build.index("FrontendDistIndex") < build.index("Write-FrontendBuildState")
     assert ensure.index("Test-FrontendBuildCurrent") < ensure.index("Invoke-FrontendBuild")
-    assert "missing or stale" in ensure
+    assert "missing, incomplete, or stale" in ensure
+    assert "Ensure-FrontendBuildCurrent -Force:$RebuildFrontend" in launcher
+    assert "$state.artifacts" in build_state_check
     assert "::Replace" in atomic_writer and ".bak" in atomic_writer
     assert "TryParse" in build_state_check
     assert "MakeRelativeUri" in relative_path
@@ -239,6 +241,7 @@ def test_launcher_keeps_explicit_build_ownership_and_never_reintroduces_always_r
 
     assert "Invoke-FrontendBuild" in install
     assert "Invoke-FrontendBuild" in rebuild
+    assert rebuild.index("Test-FrontendDependenciesReady") < rebuild.index("Invoke-FrontendBuild")
     assert "ALWAYS_REBUILD" not in launcher
 
 

@@ -9,6 +9,7 @@ param(
     [ValidateSet('Menu', 'Install', 'RebuildFrontend', 'ManageBackends', 'Launch', 'InitDb', 'Test', 'CleanLogs', 'ClearCache', 'RemoveAllData', 'CheckForUpdates', 'Update', 'Uninstall')]
     [string]$Action = 'Menu',
     [switch]$Launch,
+    [switch]$RebuildFrontend,
     [string]$Backends = '',
     [ValidateSet('Auto', 'CPU')]
     [string]$Acceleration = 'Auto',
@@ -790,9 +791,8 @@ function Get-FrontendBuildInputFiles {
         $paths.Add((Get-Item -LiteralPath $path).FullName)
     }
 
-    return @($paths | Sort-Object {
-            (Get-RepositoryRelativePath -BasePath $script:RepoRoot -Path ([string]$_)).Replace('\', '/')
-        })
+    # Get-FrontendFingerprintForFiles sorts by repository-relative path.
+    return @($paths)
 }
 
 function Get-RepositoryRelativePath {
@@ -909,11 +909,18 @@ function Write-FrontendBuildState {
 
     $statePath = Join-Path $script:CacheDir 'frontend-build-state.json'
     Write-JsonFileAtomically -Path $statePath -Value ([ordered]@{
-            schema_version = 1
+            schema_version = 2
             input_sha256 = $Fingerprint
             node_version = $script:NodeVersion
+            artifacts = @(Get-FrontendBuildArtifacts)
             built_at = [DateTime]::UtcNow.ToString('O')
         })
+}
+
+function Get-FrontendBuildArtifacts {
+    $prefixLength = $script:FrontendDistDir.TrimEnd('\').Length + 1
+    return @(Get-ChildItem -LiteralPath $script:FrontendDistDir -Recurse -File -Force |
+            ForEach-Object { $_.FullName.Substring($prefixLength) } | Sort-Object)
 }
 
 function Read-FrontendDependencyState {
@@ -961,6 +968,20 @@ function Test-FrontendDependencyCurrent {
     }
 }
 
+function Test-FrontendDependenciesReady {
+    $clientModules = Join-Path $script:ClientDir 'node_modules'
+    foreach ($path in @(
+            (Join-Path $script:NodeDir 'node.exe'),
+            (Join-Path $script:NodeDir 'npm.cmd'),
+            (Join-Path $script:ClientDir 'package.json'),
+            (Join-Path $script:ClientDir 'package-lock.json'),
+            (Join-Path $clientModules '.package-lock.json'),
+            (Join-Path $clientModules '.bin\ng.cmd'))) {
+        if (-not (Test-Path -LiteralPath $path)) { return $false }
+    }
+    return Test-FrontendDependencyCurrent
+}
+
 function Test-FrontendBuildCurrent {
     if (-not (Test-Path -LiteralPath $script:FrontendDistIndex -PathType Leaf)) { return $false }
     $state = Read-FrontendBuildState
@@ -968,14 +989,19 @@ function Test-FrontendBuildCurrent {
     $properties = @($state.PSObject.Properties.Name)
     if ($properties -notcontains 'schema_version' -or
         $properties -notcontains 'input_sha256' -or
-        $properties -notcontains 'node_version') {
+        $properties -notcontains 'node_version' -or
+        $properties -notcontains 'artifacts') {
         return $false
     }
     $schemaVersion = 0
     if (-not [int]::TryParse([string]$state.schema_version, [ref]$schemaVersion) -or
-        $schemaVersion -ne 1 -or
+        $schemaVersion -ne 2 -or
         [string]$state.node_version -ne $script:NodeVersion) {
         return $false
+    }
+    # index.html alone does not prove lazy-loaded chunks and styles survived.
+    foreach ($artifact in @($state.artifacts)) {
+        if (-not (Test-Path -LiteralPath (Join-Path $script:FrontendDistDir $artifact) -PathType Leaf)) { return $false }
     }
     try {
         return [string]$state.input_sha256 -eq (Get-FrontendBuildFingerprint)
@@ -985,16 +1011,17 @@ function Test-FrontendBuildCurrent {
 }
 
 function Ensure-FrontendBuildCurrent {
-    if (Test-FrontendBuildCurrent) {
+    param([switch]$Force)
+
+    if ($Force) {
+        Write-Info 'Frontend rebuild requested; rebuilding from current production inputs.'
+    } elseif (Test-FrontendBuildCurrent) {
         Write-Ok 'Frontend build output is current; reused the existing build.'
         return
+    } else {
+        Write-Info 'Frontend build output is missing, incomplete, or stale; rebuilding from current production inputs.'
     }
-
-    Write-Info 'Frontend build output is missing or stale; rebuilding from current production inputs.'
     Invoke-FrontendBuild
-    if (-not (Test-FrontendBuildCurrent)) {
-        throw 'Frontend build completed without producing a trusted current build state.'
-    }
 }
 
 function Sync-Dependencies {
@@ -1023,30 +1050,36 @@ function Sync-Dependencies {
         if ($LASTEXITCODE -ne 0) { throw "Backend dependency synchronization failed with exit code $LASTEXITCODE." }
     } finally { Pop-Location }
 
-    if (-not $SkipFrontend) {
-        $npm = Get-Npm
-        $clientPackage = Join-Path $script:ClientDir 'package.json'
-        $clientLock = Join-Path $script:ClientDir 'package-lock.json'
-        if (-not (Test-Path -LiteralPath $clientPackage)) {
-            throw "Missing frontend package manifest: $clientPackage"
-        }
-        if (-not (Test-Path -LiteralPath $clientLock)) {
-            throw "Missing frontend lockfile: $clientLock"
-        }
-        Push-Location $script:ClientDir
-        try {
-            Write-Step 'Installing frontend dependencies.'
-            & $npm ci
-            if ($LASTEXITCODE -ne 0) { throw "Frontend dependency installation failed with exit code $LASTEXITCODE." }
-        } finally { Pop-Location }
-        Write-FrontendDependencyState -Fingerprint (Get-FrontendDependencyFingerprint)
-    }
+    if (-not $SkipFrontend) { Sync-FrontendDependencies }
     Write-Ok 'Dependencies are ready.'
+}
+
+function Sync-FrontendDependencies {
+    $npm = Get-Npm
+    Set-LauncherEnvironment
+    $clientPackage = Join-Path $script:ClientDir 'package.json'
+    $clientLock = Join-Path $script:ClientDir 'package-lock.json'
+    if (-not (Test-Path -LiteralPath $clientPackage)) {
+        throw "Missing frontend package manifest: $clientPackage"
+    }
+    if (-not (Test-Path -LiteralPath $clientLock)) {
+        throw "Missing frontend lockfile: $clientLock"
+    }
+    $dependencyFingerprint = Get-FrontendDependencyFingerprint
+    Push-Location $script:ClientDir
+    try {
+        Write-Step 'Installing frontend dependencies.'
+        & $npm ci
+        if ($LASTEXITCODE -ne 0) { throw "Frontend dependency installation failed with exit code $LASTEXITCODE." }
+    } finally { Pop-Location }
+    Write-FrontendDependencyState -Fingerprint $dependencyFingerprint
 }
 
 function Invoke-FrontendBuild {
     $npm = Get-Npm
     Set-LauncherEnvironment
+    # Fingerprint the inputs being built, so edits made during the build stay stale.
+    $buildFingerprint = Get-FrontendBuildFingerprint
     Push-Location $script:ClientDir
     try {
         Write-Step 'Building frontend.'
@@ -1056,12 +1089,13 @@ function Invoke-FrontendBuild {
     if (-not (Test-Path -LiteralPath $script:FrontendDistIndex -PathType Leaf)) {
         throw "Frontend build completed without creating $($script:FrontendDistIndex)."
     }
-    Write-FrontendBuildState -Fingerprint (Get-FrontendBuildFingerprint)
+    Write-FrontendBuildState -Fingerprint $buildFingerprint
 }
 
 function Invoke-FrontendRebuild {
     Ensure-PortableRuntimes
     Import-DotEnv
+    if (-not (Test-FrontendDependenciesReady)) { Sync-FrontendDependencies }
     Invoke-FrontendBuild
 }
 
@@ -1218,31 +1252,25 @@ function Test-DevelopmentDependenciesInstalled {
 }
 
 function Test-DependenciesReady {
-    param([switch]$IncludeTests)
+    param(
+        [switch]$IncludeTests,
+        [switch]$SkipFrontend
+    )
 
     $python = Get-PortablePythonPath
     $uv = Join-Path $script:UvDir 'uv.exe'
     $node = Join-Path $script:NodeDir 'node.exe'
     $npm = Join-Path $script:NodeDir 'npm.cmd'
     $venvPython = Get-VenvPython
-    $clientPackage = Join-Path $script:ClientDir 'package.json'
-    $clientLock = Join-Path $script:ClientDir 'package-lock.json'
-    $clientModules = Join-Path $script:ClientDir 'node_modules'
-    $clientInstallState = Join-Path $clientModules '.package-lock.json'
-    $angularCli = Join-Path $clientModules '.bin\ng.cmd'
     if (-not (Test-Path -LiteralPath $python) -or
         -not (Test-Path -LiteralPath $uv) -or
         -not (Test-Path -LiteralPath $node) -or
         -not (Test-Path -LiteralPath $npm) -or
         -not (Test-Path -LiteralPath $venvPython) -or
-        -not (Test-Path -LiteralPath (Join-Path $script:ServerDir 'app.py')) -or
-        -not (Test-Path -LiteralPath $clientPackage) -or
-        -not (Test-Path -LiteralPath $clientLock) -or
-        -not (Test-Path -LiteralPath $clientInstallState) -or
-        -not (Test-Path -LiteralPath $angularCli)) {
+        -not (Test-Path -LiteralPath (Join-Path $script:ServerDir 'app.py'))) {
         return $false
     }
-    if (-not (Test-FrontendDependencyCurrent)) { return $false }
+    if (-not $SkipFrontend -and -not (Test-FrontendDependenciesReady)) { return $false }
 
     $requiredPackages = @('fastapi', 'uvicorn', 'sqlalchemy', 'alembic', 'filelock', 'keras')
     if ($IncludeTests) { $requiredPackages += @('pytest', 'ruff', 'pyright') }
@@ -1625,21 +1653,25 @@ function Invoke-Launch {
         Invoke-LaunchPortGuardrail -BackendPort $backendPort
     }
     Invoke-TimedStartupStage -Name 'Dependency check and setup' -Action {
-        if (-not (Test-DependenciesReady)) {
+        $backendReady = Test-DependenciesReady -SkipFrontend
+        $frontendReady = Test-FrontendDependenciesReady
+        if (-not $backendReady) {
             $state = Get-BackendInstallationState
             $backendExtras = @(Get-DependencyRepairBackends -State $state)
             $includeExportTools = $null -ne $state -and
                 @($state.PSObject.Properties.Name) -contains 'export_tools' -and
                 [bool]$state.export_tools
-            Sync-Dependencies -IncludeTests:(Test-DevelopmentDependenciesInstalled) -BackendExtras $backendExtras -ExplicitBackendSet -IncludeExportTools:$includeExportTools
-        } else {
+            Sync-Dependencies -IncludeTests:(Test-DevelopmentDependenciesInstalled) -BackendExtras $backendExtras -ExplicitBackendSet -IncludeExportTools:$includeExportTools -SkipFrontend
+        }
+        if (-not $frontendReady) { Sync-FrontendDependencies }
+        if ($backendReady -and $frontendReady) {
             Write-Ok 'Application environments are ready; skipped dependency installation.'
         }
     }
     Invoke-TimedStartupStage -Name 'Optional backend setup' -Action { Invoke-OptionalBackendSetup }
     $backendLogsVisible = Get-BooleanEnvironmentValue -Name 'BACKEND_LOGS_VISIBLE' -Default $true
     Invoke-TimedStartupStage -Name 'Frontend artifact check and build' -Action {
-        Ensure-FrontendBuildCurrent
+        Ensure-FrontendBuildCurrent -Force:$RebuildFrontend
     }
 
     $venvPython = Get-VenvPython
@@ -2254,6 +2286,9 @@ Initialize-ResourcePaths
 
 if ($Launch -and $Action -ne 'Menu') {
     throw 'Use either -Launch or -Action, not both.'
+}
+if ($RebuildFrontend -and -not $Launch -and $Action -ne 'Launch') {
+    throw 'Use -RebuildFrontend together with -Launch.'
 }
 if ($Launch) {
     Invoke-TrackedLauncherAction -Name 'Launch application' -Operation { Invoke-Launch }
