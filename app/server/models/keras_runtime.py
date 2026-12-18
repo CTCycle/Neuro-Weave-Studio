@@ -220,6 +220,10 @@ def _compile_option(category: str, value: CompilationObject, catalog: Compilatio
     if option.origin == "custom":
         return _custom_formula(option)
     implementation = option.implementations["keras"]
+    if implementation.adapter == "accuracy":
+        # Keras resolves the string to binary, categorical, or sparse accuracy
+        # from the target and output shapes, as the exported source does.
+        return "accuracy"
     if implementation.adapter == "prediction_mean":
         return PredictionAggregateMetric("mean", name=option.id)
     if implementation.adapter == "prediction_sum":

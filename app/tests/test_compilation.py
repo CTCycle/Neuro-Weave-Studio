@@ -1052,6 +1052,31 @@ def test_keras_pytorch_backend_workflows_compile_and_forward(workflow: str) -> N
 
 
 ###############################################################################
+def test_keras_worker_accuracy_scores_softmax_predictions() -> None:
+    keras = pytest.importorskip("keras")
+    import numpy as np
+
+    from models.keras_runtime import compile_model
+    from models.keras_worker import build_model
+
+    graph, expected_shape, task = _workflow_graphs()["multiclass_classification"]
+    graph = _configured_graph(graph, "keras", task)
+    plan = graph.model_configuration.keras.compilation
+    plan.metrics = {"__default__": [CompilationObject(id="accuracy")]}
+    model = compile_model(build_model(graph), graph)
+    rng = np.random.default_rng(0)
+    inputs = rng.random((8, *model.inputs[0].shape[1:]), dtype="float32")
+    predicted = np.argmax(keras.ops.convert_to_numpy(model(inputs)), axis=-1)
+    labels = predicted.copy()
+    labels[:2] = (labels[:2] + 1) % expected_shape[-1]
+    targets = np.eye(expected_shape[-1], dtype="float32")[labels]
+
+    scores = model.evaluate(inputs, targets, verbose=0, return_dict=True)
+
+    assert scores["accuracy"] == pytest.approx(0.75)
+
+
+###############################################################################
 def test_catalog_contains_complete_keras_and_native_pytorch_mappings() -> None:
     catalog = get_compilation_catalog()
     assert all(
