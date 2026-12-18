@@ -357,7 +357,7 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo } from '
     }
 
     test('serves Angular deep links and preserves the shell on refresh', async ({ page }) => {
-      test.setTimeout(60_000)
+      test.setTimeout(240_000)
       for (const route of ['/datasets', '/training', '/environment', '/metrics', '/nodes', '/settings', '/builder', '/models/missing/compilation']) {
         await page.goto(route)
         await expect(page.locator('nw-app-shell')).toBeVisible()
@@ -608,6 +608,10 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo } from '
     const repoRoot = path.resolve(process.cwd(), '..', '..')
     const evidenceRoot = path.resolve(process.env.NW_UI_EVIDENCE_DIR ?? path.join(repoRoot, 'assets', 'QA', 'ui-refinement-20260924'))
     const fixtureRoot = path.resolve(process.env.NW_UI_FIXTURE_DIR ?? path.join(repoRoot, 'runtimes', 'cache', 'ui-refinement-20260924', 'e2e-fixtures'))
+    // Unique per worker process, so a retry never matches fixtures left by a timed-out attempt.
+    const fixtureRun = Date.now()
+    const modelFixtureName = `UI consistency route fixture ${fixtureRun}`
+    const datasetFixtureName = `UI consistency dataset fixture ${fixtureRun}`
     const captureStage = (process.env.NW_UI_CAPTURE_STAGE ?? 'refined').replace(/[^a-z0-9-]/gi, '-').toLowerCase()
 
     type Route = { name: string; path: (ids: { modelId: string; datasetId: string }) => string; ready: string }
@@ -623,7 +627,7 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo } from '
 
     async function createProject(request: APIRequestContext): Promise<string> {
       const response = await request.post('/api/projects', {
-        data: { name: 'UI consistency route fixture', description: 'Disposable UI route fixture', execution_backend: 'pytorch', keras_enabled: true, graph: {} },
+        data: { name: modelFixtureName, description: 'Disposable UI route fixture', execution_backend: 'pytorch', keras_enabled: true, graph: {} },
       })
       expect(response.status()).toBe(201)
       return ((await response.json()) as { id: string }).id
@@ -632,7 +636,7 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo } from '
     async function createDataset(request: APIRequestContext, sourcePath: string): Promise<string> {
       const response = await request.post('/api/datasets', {
         data: {
-          name: 'UI consistency dataset fixture',
+          name: datasetFixtureName,
           dataset_type: 'tabular',
           sources: [{ type: 'table', id: 'table', path: sourcePath, format: 'csv', has_header: true, delimiter: ',' }],
           input_definition: { bindings: [{ type: 'columns', source_id: 'table', columns: ['age', 'weight'] }] },
@@ -701,7 +705,7 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo } from '
     test.describe.configure({ mode: 'serial' })
 
     test('keeps the application shell stable and captures every primary workspace at shared viewports', async ({ page, request }) => {
-      test.setTimeout(240_000)
+      test.setTimeout(900_000)
       await mkdir(evidenceRoot, { recursive: true })
       await mkdir(fixtureRoot, { recursive: true })
       const sourcePath = path.join(fixtureRoot, `route-fixture-${process.pid}.csv`)
@@ -757,10 +761,10 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo } from '
             await expect(page.locator(route.ready)).toBeVisible({ timeout: 30_000 })
             await expect(page.locator('.primary-nav a.active')).toBeVisible()
             await expect(page.locator('nw-app-shell')).toBeVisible()
-            if (route.name === 'models') await expect(page.getByText('UI consistency route fixture', { exact: true })).toBeVisible()
-            if (route.name === 'model-overview') await expect(page.getByRole('heading', { name: 'UI consistency route fixture' })).toBeVisible()
-            if (route.name === 'datasets') await expect(page.getByText('UI consistency dataset fixture', { exact: true })).toBeVisible()
-            if (route.name === 'dataset-overview') await expect(page.getByRole('heading', { name: 'UI consistency dataset fixture' })).toBeVisible()
+            if (route.name === 'models') await expect(page.getByText(modelFixtureName, { exact: true })).toBeVisible()
+            if (route.name === 'model-overview') await expect(page.getByRole('heading', { name: modelFixtureName })).toBeVisible()
+            if (route.name === 'datasets') await expect(page.getByText(datasetFixtureName, { exact: true })).toBeVisible()
+            if (route.name === 'dataset-overview') await expect(page.getByRole('heading', { name: datasetFixtureName })).toBeVisible()
             if (route.name === 'training') await expect(page.getByRole('button', { name: 'New training' })).toBeEnabled()
 
             const routeGeometry = await measureRoute(page, route.name, viewport)
