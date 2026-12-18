@@ -90,10 +90,13 @@ jobs:
         include:
           - backend: tensorflow
             extra: tensorflow
+            keras: tensorflow
           - backend: pytorch
             extra: torch-cpu
+            keras: torch
           - backend: jax
             extra: jax
+            keras: jax
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python
@@ -117,6 +120,10 @@ jobs:
           uv run --project app/server python -m pytest
           app/tests/test_native_backend_parity.py -q
           -k "native_dense_values_are_deterministic_across_frameworks or native_representative_cases or native_multi_input_multi_output_signatures_match"
+      - name: Keras worker compilation
+        env:
+          KERAS_BACKEND: ${{ matrix.keras }}
+        run: uv run --project app/server python -m pytest app/tests/test_compilation.py -q -k keras
 
   frontend:
     name: Angular quality, tests, build, and E2E
