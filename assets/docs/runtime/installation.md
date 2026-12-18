@@ -9,3 +9,9 @@ Keras 3 is a required core dependency and is not an execution-backend choice. Us
 The canonical environment file is `settings/.env`. The shared environment loader creates it from `settings/.env.example` when it is absent, for both launcher and direct backend startup, without overwriting an existing file. `setup_and_maintenance.ps1 -Action Install -InstallationType Standard` installs the base environment; `setup_and_maintenance.ps1 -Action ManageBackends -Backends tensorflow` adds one optional backend. Never commit `settings/.env` or other `.env` files.
 
 For native PyTorch `torch.compile` on Windows, install the Visual Studio C++ workload and Windows SDK, then launch the application from an x64 Native Tools Command Prompt so the compiler environment is inherited. The runtime dependencies include the native JAX ONNX exporter (`jax2onnx`) when JAX is installed; no TensorFlow bridge is required for native JAX ONNX export.
+
+## Upgrading
+
+In a Git checkout, stop the application, pull the new version, and run **Install or repair base dependencies**. The next start keeps the existing `data/` directory and rebuilds the frontend when its sources changed.
+
+When installing a source archive in a new folder, stop the old application and copy `data/database.db` and `data/runtime/exports` into the new folder before its first start. Do not copy `database-config.json`: it stores the absolute path of the old database, so the new installation would keep using it. On first start the application moves stored runtime paths from the old installation folder to the new one and keeps paths chosen elsewhere. An installation that uses `NEURO_WEAVE_RESOURCES_DIR` only needs the same value in the new `settings/.env`.
