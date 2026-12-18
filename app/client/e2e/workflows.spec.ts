@@ -710,9 +710,13 @@ async function restoresFunctionalValidationAfterReload({ page, request }: Workfl
       const stopResponse = page.waitForResponse((response) => response.url().includes(`/api/execution/jobs/${secondJob.id}/stop`) && response.request().method() === 'POST')
       await page.getByRole('button', { name: 'Stop', exact: true }).click()
       expect((await stopResponse).ok()).toBeTruthy()
-      await expect(page.getByText('terminated', { exact: true })).toBeVisible({ timeout: 30_000 })
-      secondResult = await (await request.get(`/api/execution/jobs/${secondJob.id}`)).json() as typeof secondResult
-      expect(secondResult.state).toBe('terminated')
+      await expect.poll(async () => {
+        secondResult = await (await request.get(`/api/execution/jobs/${secondJob.id}`)).json() as typeof secondResult
+        return secondResult.state
+      }, { timeout: 30_000 }).toMatch(/^(terminated|succeeded)$/)
+      // A stop that lands after the worker's last checkpoint does not undo a
+      // finished validation; the page must show whichever outcome is real.
+      await expect(page.getByText(secondResult.state, { exact: true })).toBeVisible({ timeout: 30_000 })
       expect(secondResult.cancellation_requested).toBeTruthy()
     } else {
       expect(secondResult.state).toBe('succeeded')
