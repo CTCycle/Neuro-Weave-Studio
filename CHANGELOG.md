@@ -1,8 +1,26 @@
 # Changelog
 
-Last updated: 2026-11-10
+Last updated: 2026-12-18
 
 ## [Unreleased]
+
+## [1.0.2] - 2026-12-18
+
+### Improvements
+
+- The launcher rebuilds the frontend only when its inputs, dependencies, or built files change. Use `start_on_windows.bat -RebuildFrontend` to force a rebuild at launch.
+- Launcher cleanup is much faster and reports the underlying file error when an item cannot be removed.
+- The Builder, menus, and workspace pages remain usable in narrow windows and with a keyboard.
+
+### Bug fixes
+
+- Databases created by 1.0.1 or in another installation folder open instead of failing at startup, and the reported application version follows the installed release.
+- Custom loss and metric formulas no longer drop part of the expression after a sum, and `y_pred` refers to the predictions. Recompile models that use such a formula to refresh their saved source.
+- The `accuracy` metric now works for class-probability outputs in Keras validation and generated Keras source.
+- The files in `examples/` can be imported as project bundles.
+- Switching the database refreshes every database-owned list without a page reload.
+- Job tracking continues after a dropped status request instead of leaving a finished job shown as running.
+- The validation panel has its missing padding and separates the device name from the result summary.
 
 ## [1.0.1] - 2026-11-10
 

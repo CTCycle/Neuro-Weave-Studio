@@ -11,7 +11,7 @@ import type { ApplicationSettings, DatabaseSettings, DatabaseStatus } from '../.
 
 const DEFAULT_SETTINGS: ApplicationSettings = {
   app_name: 'NeuroWeave Studio',
-  app_version: '1.0.0',
+  app_version: '1.0.2',
   log_level: 'INFO',
   log_file: 'data/runtime/logs/backend.log',
   export_root: 'data/runtime/exports',
