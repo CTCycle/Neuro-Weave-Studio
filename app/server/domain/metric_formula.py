@@ -133,8 +133,24 @@ def _replace_absolute(value: str) -> str:
 
 ###############################################################################
 def _replace_sums(value: str) -> str:
-    pattern = re.compile(r"\\sum\s*_(?:\{[^{}]*\}|[^\s^]+)\s*\^(?:\{[^{}]*\}|[^\s]+)")
-    value = pattern.sub("sum", value)
+    pattern = re.compile(
+        r"\\sum\s*_(?:\{[^{}]*\}|[^\s^]+)\s*\^(?:\{[^{}]*\}|[^\s]+)\s*(abs(?=\())?"
+    )
+    match = pattern.search(value)
+    while match:
+        # The grouped summand, with its square if present, stays inside the sum.
+        cursor = match.end()
+        replacement = "sum"
+        if cursor < len(value) and value[cursor] in "{(":
+            argument, cursor = _read_group(value, cursor)
+            argument = f"{match.group(1) or ''}({argument})"
+            power = re.match(r"\s*\^\s*(?:2\b|\{\s*2\s*\}|\(\s*2\s*\))", value[cursor:])
+            if power:
+                argument = f"({argument})**2"
+                cursor += power.end()
+            replacement = f"sum({argument})"
+        value = value[: match.start()] + replacement + value[cursor:]
+        match = pattern.search(value)
     value = re.sub(r"\bsum\s*\{", "sum(", value)
     value = re.sub(
         r"(?:\(\s*1(?:\.0+)?\s*\)|1)\s*/\s*(?:\(\s*n\s*\)|n)\s*\*?\s*sum\s*\(", "mean(", value
@@ -158,12 +174,28 @@ def _strip_equation_label(value: str) -> str:
 
 
 ###############################################################################
+def _resolve_named_tensor(match: re.Match[str]) -> str:
+    """Map y_true/y_pred names without mistaking them for element indices."""
+
+    name = match.group(1) or match.group(2)
+    if name == "pred":
+        return "yhat"
+    if name == "true":
+        return "y"
+    if len(name) > 2 and name.isalpha():
+        raise MetricFormulaError(f"Name 'y_{name}' is not allowed; use y_true or y_pred")
+    return match.group(0)
+
+
+###############################################################################
 def _normalize_latex(value: str) -> str:
     if len(value) > _MAX_LENGTH:
         raise MetricFormulaError("Formula exceeds the 500-character limit")
     value = value.strip().strip("$").strip()
     value = _strip_equation_label(value)
     value = value.replace("ŷ", "yhat").replace("\\hat{y}", "yhat").replace("\\hat y", "yhat")
+    value = re.sub(r"\\(?:mathrm|text)\s*\{([A-Za-z]+)\}", r"\1", value)
+    value = re.sub(r"\by\s*_(?:\{\s*(\w+)\s*\}|([A-Za-z0-9]+))", _resolve_named_tensor, value)
     index = r"(?:_\{[^{}]*\}|_[A-Za-z0-9]+)"
     value = re.sub(r"\\hat\s*(?:\{y\}|y)" + index + "?", "yhat", value)
     value = re.sub(r"\by\s*" + index, "y", value)
@@ -175,8 +207,8 @@ def _normalize_latex(value: str) -> str:
     value = _replace_frac(value)
     for command, function in (("sqrt", "sqrt"), ("log", "log"), ("exp", "exp")):
         value = _replace_command_groups(value, command, function)
-    value = _replace_sums(value)
     value = _replace_absolute(value)
+    value = _replace_sums(value)
     value = value.replace("{", "(").replace("}", ")")
     value = re.sub(r"\^\s*\(\s*2\s*\)", "**2", value)
     value = re.sub(r"\^\s*2\b", "**2", value)

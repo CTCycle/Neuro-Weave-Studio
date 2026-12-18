@@ -376,6 +376,35 @@ def test_metric_formula_uses_only_the_bounded_expression_subset() -> None:
 
 
 ###############################################################################
+@pytest.mark.parametrize(
+    ("formula", "expected"),
+    [
+        ("mean(abs(y_true - y_pred))", "keras.ops.mean(keras.ops.abs((y_true - y_pred)))"),
+        (
+            r"mean((y_{\mathrm{pred}} - y_{\text{true}})^2)",
+            "keras.ops.mean(keras.ops.square((y_pred - y_true)))",
+        ),
+        (
+            r"\frac{1}{n}\sum_{i=1}^{n}\left|y_{i}-\hat{y}_{i}\right|",
+            "keras.ops.mean(keras.ops.abs((y_true - y_pred)))",
+        ),
+        (
+            r"\frac{1}{n}\sum_{i=1}^{n}(y_i-(\hat{y}_i))^{2}",
+            "keras.ops.mean(keras.ops.square((y_true - y_pred)))",
+        ),
+    ],
+)
+def test_metric_formula_preserves_tensor_names_and_sum_scope(formula: str, expected: str) -> None:
+    assert emit_metric_formula(parse_metric_formula(formula), "keras") == expected
+
+
+###############################################################################
+def test_metric_formula_rejects_unknown_named_tensors() -> None:
+    with pytest.raises(MetricFormulaError, match="y_weight"):
+        parse_metric_formula("mean(y_weight - yhat)")
+
+
+###############################################################################
 def test_prediction_aggregate_metrics_use_prediction_values() -> None:
     keras: Any = pytest.importorskip("keras")
 
