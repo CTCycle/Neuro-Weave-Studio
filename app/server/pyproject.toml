@@ -92,6 +92,7 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 ignore = ["B008", "E501"]
 
 [tool.pyright]
+pythonPlatform = "Windows"
 include = [".", "../scripts", "../tests"]
 exclude = [".venv"]
 typeCheckingMode = "strict"
