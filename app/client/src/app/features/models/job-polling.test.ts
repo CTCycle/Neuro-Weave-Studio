@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 import { describe, expect, it } from 'vitest'
+import { ApiError } from '../../core/api/api-error'
 import type { JobResponse } from '../../domain/types'
 import { pollJobUntilTerminal } from './job-polling'
 
@@ -29,5 +30,20 @@ describe('job polling', () => {
     const result = await pollJobUntilTerminal(job('starting'), async () => job('running'), () => undefined, { intervalMs: 1, timeoutMs: 2 })
 
     expect(result.state).toBe('running')
+  })
+
+  it('recovers the outcome after a dropped status request', async () => {
+    const replies = [() => { throw new ApiError(0, 'Failed to fetch') }, () => job('running'), () => job('succeeded')]
+    const result = await pollJobUntilTerminal(job('starting'), async () => replies.shift()!(), () => undefined, { intervalMs: 0, timeoutMs: 1000 })
+
+    expect(result.state).toBe('succeeded')
+  })
+
+  it.each([[0, 5], [404, 1]])('rethrows persistent status %i failures after %i request(s)', async (status, expected) => {
+    let requests = 0
+    const polling = pollJobUntilTerminal(job('starting'), async () => { requests += 1; throw new ApiError(status, 'unavailable') }, () => undefined, { intervalMs: 0, timeoutMs: 1000 })
+
+    await expect(polling).rejects.toThrow('unavailable')
+    expect(requests).toBe(expected)
   })
 })
