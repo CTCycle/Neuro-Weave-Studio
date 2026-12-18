@@ -53,7 +53,7 @@ See [installation and backend setup](assets/docs/runtime/installation.md) for pr
 2. Connect ports, set input shapes, and configure node parameters in the inspector.
 3. Validate, then save the model to persist its graph and revision.
 
-Four starter graphs (MLP, convolutional classifier, LSTM, Transformer encoder) are in [`examples`](examples). Each file is a project payload accepted by `POST /api/projects`.
+Four starter graphs (MLP, convolutional classifier, LSTM, Transformer encoder) are in [`examples`](examples). Load one with **Import model** on the Models page.
 
 <p align="center"><img src="assets/QA/readme-20261110/model-library.png" alt="Model library listing three saved models with readiness and compilation status" width="760"></p>
 

@@ -1,6 +1,6 @@
 # User Flows
 
-Last updated: 2026-09-16
+Last updated: 2026-12-18
 
 The application opens on the model catalog (`/models`). Users browse or filter saved models, select one for a read-only overview, and choose a dedicated Compilation, Export, or Functional Validation workspace. The Model Builder (`/builder`) is reserved for creating a model; `/builder/:modelId` edits an existing architecture. In Builder, users set the execution backend and Keras/native mode, add nodes from the catalog, connect typed ports, configure exposed node properties, validate, and explicitly save. Multiple open models use isolated tabs. Save persists the canonical graph/profile revision; Compilation then owns capability-driven configuration, validation, and source generation. Unsaved Builder changes warn before internal navigation or browser unload.
 
@@ -16,7 +16,7 @@ In Datasets, the user registers a minimal typed definition through three stages:
 
 Training is intentionally a bootstrap workflow. Once at least one saved model and one persisted dataset registration are available, the user creates a training draft by choosing the model, dataset, name, epochs, and batch size. The draft is displayed as a card similar to the model library, but it cannot start execution. No training worker, fit loop, weight update, checkpoint, or persistent training record is created yet.
 
-The Metrics route shows the server-owned built-in metric and loss catalog as read-only definitions and supports custom metric/loss authoring through a bounded formula workflow. Users may enter LaTeX directly or use a guided equation palette that edits the same source with a live KaTeX preview. Custom metric/loss definitions remain governed by the compilation capability contract.
+The Metrics route shows the server-owned built-in metric and loss catalog as read-only definitions and supports custom metric/loss authoring through a bounded formula workflow. Users may enter LaTeX directly or use a guided equation palette that edits the same source with a live KaTeX preview. Formulas refer to targets as `y` or `y_true` and to predictions as `\hat{y}`, `yhat`, or `y_pred`; element indices such as `y_i` are accepted, and any other named subscript is rejected. Custom metric/loss definitions remain governed by the compilation capability contract.
 
 The model overview supports architecture inspection, duplicate, links to the dedicated Export center, `.keras` architecture import, and confirmed delete. Reopening restores the graph and revision. Compilation source snapshots are revision- and profile-specific; its CodePreview is inspection/copy only. The Export center consumes the capability matrix, groups project/source/native/interchange/checkpoint methods, explains disabled formats, and shows only options supported by the selected format. Project JSON and source download from Export immediately; binary artifacts remain in the job workflow until verified success.
 
