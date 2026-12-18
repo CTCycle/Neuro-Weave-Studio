@@ -89,6 +89,7 @@ class DatabaseConfigurationService:
             if context is not None and context is not self.repository_context:
                 context.dispose()
             self.error = str(error)
+            LOGGER.error("The configured database is unavailable: %s", error)
 
     # -------------------------------------------------------------------------
     def dispose(self) -> None:
@@ -269,6 +270,6 @@ class DatabaseConfigurationService:
             settings = uow.application_settings.get()
             if settings is None:
                 settings = initial_settings or Settings()
-                uow.application_settings.save(settings)
-                uow.commit()
+            uow.application_settings.save(settings)
+            uow.commit()
             return settings

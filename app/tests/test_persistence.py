@@ -24,8 +24,9 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from configurations import settings as settings_module
 from configurations.database_config import DatabaseConfig
-from configurations.settings import DatabaseSettings
+from configurations.settings import DatabaseSettings, Settings
 from domain.enums import ExecutionBackend, ValidationStatus
 from domain.graph import ModelGraph, NodeInstance, Position
 from repositories import initializer
@@ -350,6 +351,52 @@ def test_settings_rejects_retired_database_cors_value_and_cors_patches(
         assert uow.session is not None
         with pytest.raises(ValidationError, match="cors_origins"):
             ApplicationSettingsRepository(uow.session).get()
+
+
+###############################################################################
+def test_database_from_a_previous_installation_folder_opens_and_is_adopted(
+    tmp_path: Path, app_factory: Callable[..., FastAPI], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database = tmp_path / "database.db"
+    previous_root = tmp_path / "NeuroWeave-old"
+    chosen_export_root = tmp_path / "chosen-exports"
+    with TestClient(app_factory(database_path=database)) as client:
+        client.patch("/api/settings", json={"log_level": "DEBUG"})
+        context = cast(FastAPI, client.app).state.repository_context
+        with context.new_unit_of_work() as uow:
+            record = uow.session.get(ApplicationSettingsRecord, 1)
+            record.settings_json = {
+                **record.settings_json,
+                "app_version": "0.0.1",
+                "log_file": str(previous_root / "data" / "runtime" / "logs" / "backend.log"),
+                "export_root": str(chosen_export_root),
+                "runtime_discovery_path": str(
+                    previous_root / "runtimes" / "cache" / "environment-discovery.json"
+                ),
+            }
+            uow.commit()
+
+    restarted = app_factory(database_path=database)
+    current_root = tmp_path / "NeuroWeave-new"
+    monkeypatch.setattr(settings_module, "REPOSITORY_ROOT", current_root)
+    monkeypatch.setattr(settings_module, "CACHE_ROOT", current_root / "runtimes" / "cache")
+    with TestClient(restarted) as client:
+        response = client.get("/api/settings")
+        assert response.status_code == 200
+        settings = response.json()
+        assert settings["app_version"] == Settings.model_fields["app_version"].default
+        assert settings["log_level"] == "DEBUG"
+        assert settings["export_root"] == str(chosen_export_root)
+        assert settings["runtime_discovery_path"] == str(
+            current_root / "runtimes" / "cache" / "environment-discovery.json"
+        )
+        assert settings["log_file"] == str(
+            current_root / "data" / "runtime" / "logs" / "backend.log"
+        )
+        context = cast(FastAPI, client.app).state.repository_context
+        with context.new_unit_of_work() as uow:
+            stored = uow.session.get(ApplicationSettingsRecord, 1).settings_json
+            assert stored["log_file"] == settings["log_file"]
 
 
 ###############################################################################

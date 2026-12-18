@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -17,6 +18,15 @@ from common.path import (
 )
 from domain.enums import ExecutionBackend
 from domain.runtime import WorkerConfiguration
+
+_IDENTITY_FIELDS = frozenset({"app_name", "app_version"})
+_PATH_FIELDS = (
+    "log_file",
+    "export_root",
+    "ml_job_root",
+    "tensor_inspection_root",
+    "runtime_discovery_path",
+)
 
 
 ###############################################################################
@@ -63,14 +73,7 @@ class Settings(BaseModel):
         return self
 
     # -------------------------------------------------------------------------
-    @field_validator(
-        "log_file",
-        "export_root",
-        "ml_job_root",
-        "tensor_inspection_root",
-        "runtime_discovery_path",
-        mode="before",
-    )
+    @field_validator(*_PATH_FIELDS, mode="before")
     @classmethod
     def resolve_relative_paths(cls, value: object) -> object:
         if value is None:
@@ -90,6 +93,35 @@ class Settings(BaseModel):
                 f"runtime_discovery_path must be beneath the canonical cache root {CACHE_ROOT}"
             ) from error
         return path
+
+
+###############################################################################
+def adopt_stored_settings(payload: dict[str, Any]) -> dict[str, Any]:
+    """Refresh stored values that describe the installation, not a user choice.
+
+    The application identity always comes from the running code. When the
+    database was last used from another installation folder, paths beneath that
+    folder are moved to this one; paths elsewhere are kept as chosen.
+    """
+
+    adopted = {key: value for key, value in payload.items() if key not in _IDENTITY_FIELDS}
+    discovery_path = Path(
+        str(adopted.get("runtime_discovery_path") or RUNTIME_DISCOVERY_CACHE_PATH)
+    )
+    previous_root = next(
+        (
+            parent.parent.parent
+            for parent in discovery_path.parents
+            if (parent.parent.name, parent.name) == (CACHE_ROOT.parent.name, CACHE_ROOT.name)
+        ),
+        REPOSITORY_ROOT,
+    )
+    if previous_root != REPOSITORY_ROOT:
+        for name in _PATH_FIELDS:
+            path = Path(str(adopted.get(name) or ""))
+            if path.is_relative_to(previous_root):
+                adopted[name] = str(REPOSITORY_ROOT / path.relative_to(previous_root))
+    return adopted
 
 
 ###############################################################################
