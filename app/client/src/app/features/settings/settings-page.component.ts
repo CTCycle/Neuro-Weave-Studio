@@ -276,6 +276,7 @@ export class SettingsPageComponent implements OnInit, OnDestroy {
       this.lastSavedSettings = result.settings
       this.settingsAvailable.set(true)
       this.resources.restoreRuntimePreferences(result.settings)
+      await this.resources.reloadDatabaseResources()
       this.databaseStatus.set(result.status)
       this.databaseSettings.set({
         ...candidate,

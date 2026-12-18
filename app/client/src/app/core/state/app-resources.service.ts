@@ -267,6 +267,11 @@ export class AppResourcesService {
     return this.loadMetrics()
   }
 
+  /** Models, datasets, custom nodes, and custom metrics all belong to the active database. */
+  async reloadDatabaseResources(): Promise<void> {
+    await Promise.all([this.refreshProjects(), this.refreshDatasets(), this.retryCatalog(), this.refreshMetrics()])
+  }
+
   hasError(resource: string): boolean {
     return Boolean(this.errors()[resource])
   }

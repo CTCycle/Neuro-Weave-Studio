@@ -29,9 +29,17 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
       const configPath = profileRoot ? path.join(profileRoot, 'database-config.json') : null
       const originalConfig = configPath ? await readFile(configPath, 'utf8') : null
       await mkdir(invalidPath, { recursive: true })
+      const primaryModelName = `Primary database model ${Date.now()}`
+      const createResponse = await request.post('/api/projects', {
+        data: { name: primaryModelName, description: 'Disposable database switch fixture', execution_backend: 'pytorch', keras_enabled: true, graph: {} },
+      })
+      expect(createResponse.ok()).toBeTruthy()
+      const primaryModel = await createResponse.json() as { id: string }
 
       try {
-        await page.goto('/settings')
+        await page.goto('/models')
+        await expect(page.getByText(primaryModelName, { exact: true })).toBeVisible()
+        await page.getByRole('link', { name: 'Settings', exact: true }).click()
         await expect(page.getByRole('heading', { name: 'Database', exact: true })).toBeVisible()
         await expect(page.getByText('SQLITE · Connected', { exact: true })).toBeVisible()
         await expect(page.getByLabel('Log level')).toHaveValue(initialSettings.log_level)
@@ -71,6 +79,11 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
         if (configPath) expect(JSON.parse(await readFile(configPath, 'utf8')).sqlite_path).toBe(secondaryPath)
         await expect(page.getByLabel('Log level')).toHaveValue('INFO')
         await expect(page.getByRole('status').filter({ hasText: 'Database switched.' })).toBeVisible()
+        await page.getByRole('link', { name: 'Models', exact: true }).click()
+        await expect(page.locator('nw-model-catalog-page')).toBeVisible()
+        await expect(page.getByText(primaryModelName, { exact: true })).toHaveCount(0)
+        await page.getByRole('link', { name: 'Settings', exact: true }).click()
+        await expect(page.getByLabel('Log level')).toHaveValue('INFO')
 
         await page.getByLabel('Log level').selectOption('DEBUG')
         const saveSecondary = page.waitForResponse((response) => response.url().endsWith('/api/settings') && response.request().method() === 'PATCH')
@@ -103,6 +116,7 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
             })
           }
         }
+        await request.delete(`/api/projects/${primaryModel.id}`)
         for (const suffix of ['', '-wal', '-shm', '-journal']) {
           await rm(`${secondaryPath}${suffix}`, { force: true })
         }
