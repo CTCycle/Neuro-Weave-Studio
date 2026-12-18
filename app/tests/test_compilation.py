@@ -795,9 +795,6 @@ def test_compilation_rejects_a_native_parameter_without_falling_back_to_keras() 
 # Consolidated from test_pytorch_compilation_helpers.py
 
 
-pytest.importorskip("torch", reason="PyTorch backend is not installed")
-
-
 ###############################################################################
 def _keras_configuration(**payload: object) -> KerasProfileConfiguration:
     return KerasProfileConfiguration.model_validate(payload)
@@ -1004,6 +1001,7 @@ def _multi_output_graph() -> ModelGraph:
 ###############################################################################
 @pytest.mark.parametrize("workflow", list(_workflow_graphs()))
 def test_native_pytorch_workflows_verify_forward_and_compilation_helpers(workflow: str) -> None:
+    pytest.importorskip("torch", reason="PyTorch backend is not installed")
     graph, expected_shape, task = _workflow_graphs()[workflow]
     graph = _configured_graph(graph, "native", task)
     result = run_native_smoke(
@@ -1073,7 +1071,7 @@ def test_keras_worker_accuracy_scores_softmax_predictions() -> None:
 
     scores = model.evaluate(inputs, targets, verbose=0, return_dict=True)
 
-    assert scores["accuracy"] == pytest.approx(0.75)
+    assert scores["accuracy"] == _approx(0.75)
 
 
 ###############################################################################
@@ -1284,6 +1282,7 @@ def test_native_configured_graph_passes_full_static_validation() -> None:
 def test_native_optimizer_helpers_cover_catalog_variants(
     optimizer: str, parameters: dict[str, Any]
 ) -> None:
+    pytest.importorskip("torch", reason="PyTorch backend is not installed")
     graph, _, _ = _workflow_graphs()["dense_regression"]
     graph = graph.model_copy(
         update={
@@ -1352,6 +1351,7 @@ def test_native_optimizer_helpers_cover_catalog_variants(
 def test_native_loss_helpers_cover_remaining_catalog_variants(
     workflow: str, loss_id: str, parameters: dict[str, Any]
 ) -> None:
+    pytest.importorskip("torch", reason="PyTorch backend is not installed")
     graph, _, _ = _workflow_graphs()[workflow]
     graph = graph.model_copy(
         update={
@@ -1425,6 +1425,7 @@ def test_native_loss_helpers_cover_remaining_catalog_variants(
 def test_native_metric_helpers_cover_remaining_catalog_variants(
     workflow: str, metric_id: str, parameters: dict[str, Any]
 ) -> None:
+    pytest.importorskip("torch", reason="PyTorch backend is not installed")
     graph, _, _ = _workflow_graphs()[workflow]
     graph = graph.model_copy(
         update={
