@@ -907,7 +907,9 @@ test('NW-T2-01 verifies Builder selection, editing, history, save/reopen, and in
     await page.locator('.nw-flow-node').filter({ hasText: 'Classifier' }).click()
     await expect(inspector.getByRole('heading', { name: 'Classifier', exact: true })).toBeVisible()
     await hiddenLayer.click()
-    await page.getByLabel('Units').fill('32')
+    await expect(inspector.getByRole('heading', { name: 'Hidden layer', exact: true })).toBeVisible()
+    await expect(units).toHaveValue('16')
+    await units.fill('32')
     await expect(page.getByLabel('Units')).toHaveValue('32')
     await expect(page.locator('.builder-badge')).toContainText('Drafting')
 
