@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sqlite3
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -482,6 +483,48 @@ def test_connection_failure_rolls_back_and_unavailable_database_can_be_repaired(
         )
         assert repaired.status_code == 200, repaired.text
         assert repair_client.get("/api/settings").status_code == 200
+
+
+###############################################################################
+def test_connection_test_does_not_change_the_target(client: TestClient, tmp_path: Path) -> None:
+    root = tmp_path / "targets"
+    root.mkdir()
+    empty_file = root / "empty.db"
+    empty_file.touch()
+    unversioned = root / "unversioned.db"
+    with sqlite3.connect(unversioned) as connection:
+        connection.execute("CREATE TABLE notes (id INTEGER)")
+    connection.close()
+    not_a_database = root / "notes.txt"
+    not_a_database.write_text("This is not a SQLite database file.", encoding="utf-8")
+    existing = root / "existing.db"
+    initialize_database(DatabaseSettings(sqlite_path=existing)).engine.dispose()
+
+    def snapshot() -> dict[str, bytes | None]:
+        return {
+            str(path): path.read_bytes() if path.is_file() else None for path in root.rglob("*")
+        }
+
+    before = snapshot()
+
+    def check(target: Path) -> Any:
+        return client.post(
+            "/api/settings/database/test",
+            json={"backend": "sqlite", "sqlite_path": str(target)},
+        )
+
+    ready = check(existing)
+    assert ready.status_code == 200, ready.text
+    assert ready.json()["message"] == "SQLite connection and required schema are ready."
+    for target in (root / "missing" / "nested" / "new.db", empty_file):
+        available = check(target)
+        assert available.status_code == 200, available.text
+        assert "Switching will create the database here" in available.json()["message"]
+    assert "no current Alembic revision" in check(unversioned).json()["detail"]
+    for target in (unversioned, not_a_database, root, not_a_database / "child.db"):
+        assert check(target).status_code == 422
+
+    assert snapshot() == before
 
 
 ###############################################################################

@@ -69,7 +69,7 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
         const statusBeforeConfirmation = await request.get('/api/settings/database')
         expect((await statusBeforeConfirmation.json()).sqlite_path).toBe(initialStatus.sqlite_path)
         if (configPath && originalConfig !== null) expect(await readFile(configPath, 'utf8')).toBe(originalConfig)
-        await expect(page.getByText('SQLite connection and required schema are ready.', { exact: true })).toBeVisible()
+        await expect(page.getByText('This location is available. Switching will create the database here.', { exact: true })).toBeVisible()
         await page.screenshot({ path: path.join(evidenceRoot, 'settings-database-tested.png'), fullPage: true })
 
         const switchToSecondary = page.waitForResponse((response) => response.url().endsWith('/api/settings/database') && response.request().method() === 'PUT')

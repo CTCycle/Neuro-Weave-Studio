@@ -1007,6 +1007,29 @@ test('NW-T2-01 verifies Builder selection, editing, history, save/reopen, and in
   }
 })
 
+test('keeps an untouched model saved and does not create a revision without changes', async ({ page, request }) => {
+  const unlabelled = graph()
+  const fixture = await createProject(request, `Unchanged save ${Date.now()}`, {
+    ...unlabelled,
+    nodes: unlabelled.nodes.map((node) => ({ ...node, label: undefined })) as unknown as typeof unlabelled.nodes,
+  })
+  try {
+    const writes: string[] = []
+    page.on('request', (item) => { if (item.method() === 'PUT' && item.url().includes('/api/projects/')) writes.push(item.url()) })
+    await page.goto(`/builder/${fixture.id}`)
+    await expect(page.locator('.nw-flow-node')).toHaveCount(4, { timeout: 75_000 })
+    await expect(page.locator('.builder-badge')).toContainText('Saved')
+    await page.getByRole('button', { name: 'Save model', exact: true }).click()
+    await expect(page.getByText('No changes to save.', { exact: true })).toBeVisible()
+    await expect(page.locator('.builder-badge')).toContainText('Saved')
+    expect(writes).toEqual([])
+    await page.getByRole('link', { name: 'Models', exact: true }).click()
+    await expect(page).toHaveURL(/\/models$/)
+  } finally {
+    await deleteProject(request, fixture.id)
+  }
+})
+
 test('covers responsive drawers and saved-model workflow routes', async ({ page, request }) => {
   const fixture = await createProject(request, `Angular workflow ${Date.now()}`)
   let duplicateId: string | undefined
@@ -1497,6 +1520,38 @@ test.describe('workflow runtime jobs', () => {
   test('NW-T2-04 restores functional-validation results and active jobs after reload', async ({ page, request }) => {
     test.setTimeout(120_000)
     await restoresFunctionalValidationAfterReload({ page, request })
+  })
+
+  test('restores an export after leaving the page and reloading it', async ({ page, request }) => {
+    test.setTimeout(180_000)
+    const fixture = await createProject(request, `Restored export ${Date.now()}`)
+    try {
+      await page.goto(`/models/${fixture.id}/export`)
+      await page.getByRole('button', { name: /Keras model/ }).click({ timeout: 75_000 })
+      const submission = page.waitForResponse((response) => response.url().endsWith('/api/execution/jobs') && response.request().method() === 'POST', { timeout: 75_000 })
+      await page.getByRole('button', { name: 'Export artifact', exact: true }).click()
+      expect((await submission).status()).toBe(202)
+
+      await page.getByRole('link', { name: 'Compilation', exact: true }).click()
+      await expect(page.getByRole('heading', { name: /Compile revision/ })).toBeVisible()
+      await page.getByRole('link', { name: 'Export', exact: true }).click()
+      await expect(page.locator('.model-export-job')).toBeVisible()
+
+      await page.reload()
+      const downloadButton = page.getByRole('button', { name: 'Download', exact: true })
+      await expect(downloadButton).toBeVisible({ timeout: 90_000 })
+      await expect(page.locator('.model-export-job')).toContainText('revision 1')
+
+      await page.setViewportSize({ width: 390, height: 844 })
+      const panelOverflow = await page.locator('.model-export-page').evaluate((panel) => panel.scrollWidth - panel.clientWidth)
+      expect(panelOverflow).toBeLessThanOrEqual(1)
+
+      const download = page.waitForEvent('download')
+      await downloadButton.click()
+      expect((await download).suggestedFilename()).toMatch(/\.keras$/)
+    } finally {
+      await deleteProject(request, fixture.id)
+    }
   })
 
   test('NW-T2-05: inspects sequence tensors from Builder and overview, then deletes each session', async ({ page, request }) => {

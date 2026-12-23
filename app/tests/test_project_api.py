@@ -267,6 +267,31 @@ def test_project_revision_workflow_invalidates_generated_source_and_rejects_stal
 
 
 ###############################################################################
+def test_saving_identical_content_keeps_the_revision_and_generated_source(
+    client: httpx2.Client,
+) -> None:
+    created = client.post("/api/projects", json=project_payload()).json()
+    project_url = f"/api/projects/{created['id']}"
+    assert client.get(f"/api/exports/{created['id']}/source").status_code == 200
+    before = client.get(project_url).json()
+    assert before["generated_source"] is not None
+
+    payload = project_payload()
+    payload["expected_revision"] = 1
+    unchanged = client.put(project_url, json=payload)
+    assert unchanged.status_code == 200, unchanged.text
+    assert unchanged.json() == before
+    assert client.get(project_url).json() == before
+
+    # True and 1 compare equal in Python but are different saved values.
+    payload["graph"]["nodes"][1]["parameters"]["use_bias"] = 1  # type: ignore[index]
+    changed = client.put(project_url, json=payload)
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["current_revision"] == 2
+    assert changed.json()["generated_source"] is None
+
+
+###############################################################################
 def test_project_revision_survives_application_restart(
     tmp_path: Path,
     app_factory: Callable[..., FastAPI],
@@ -469,6 +494,29 @@ def test_project_import_requires_current_bundle_format(client: httpx2.Client) ->
     bundle["format_version"] = 5
 
     assert client.post("/api/projects/import", json=bundle).status_code == 422
+
+
+###############################################################################
+@pytest.mark.parametrize(
+    ("field", "value", "missing"),
+    [
+        ("definition_id", "custom.not_installed", "custom.not_installed@1"),
+        ("definition_version", 99, "layer.dense@99"),
+    ],
+)
+def test_project_import_rejects_unknown_node_definitions(
+    client: httpx2.Client, field: str, value: object, missing: str
+) -> None:
+    project = client.post("/api/projects", json=project_payload()).json()
+    bundle = client.get(f"/api/projects/{project['id']}/export").json()
+    bundle["project"]["graph"]["nodes"][1][field] = value
+    before = client.get("/api/projects").json()
+
+    rejected = client.post("/api/projects/import", json=bundle)
+
+    assert rejected.status_code == 422, rejected.text
+    assert missing in rejected.json()["detail"]
+    assert client.get("/api/projects").json() == before
 
 
 ###############################################################################
