@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 from uuid import UUID
 
 from common.catalogs.loader import get_node_catalog
@@ -27,6 +28,7 @@ from repositories.contracts import (
 from services.errors import (
     GraphPersistenceError,
     RevisionConflictError,
+    UnknownNodeDefinitionError,
 )
 from services.validation_service import ValidationService
 from validation.output_resolution import input_nodes, is_effective_output, resolved_outputs
@@ -120,7 +122,25 @@ class ProjectService:
             ) from exc
 
     # -------------------------------------------------------------------------
+    def import_project(self, payload: ProjectCreate) -> ProjectDocument:
+        available = {(item.id, item.version) for item in get_node_catalog().manifests}
+        missing = sorted(
+            {
+                f"{node.definition_id}@{node.definition_version}"
+                for node in payload.graph.nodes
+                if (node.definition_id, node.definition_version) not in available
+            }
+        )
+        if missing:
+            raise UnknownNodeDefinitionError(missing)
+        return self.create(payload)
+
+    # -------------------------------------------------------------------------
     def update(self, project_id: UUID, payload: ProjectUpdate) -> ProjectDocument | None:
+        # Read in its own unit of work: SQLite rejects a write that follows a stale read.
+        current = self.get(project_id)
+        if current is not None and self._is_unchanged(current, payload):
+            return current
         validation = self._validator.validate(
             payload.graph, payload.execution_backend, payload.keras_enabled
         )
@@ -156,6 +176,15 @@ class ProjectService:
             ) from exc
         except RepositoryRevisionConflictError as exc:
             raise RevisionConflictError(str(exc)) from exc
+
+    # -------------------------------------------------------------------------
+    @staticmethod
+    def _is_unchanged(current: ProjectDocument, payload: ProjectUpdate) -> bool:
+        content = set(ProjectCreate.model_fields)
+        # Compare as JSON because Python treats True and 1 as equal.
+        return current.current_revision == payload.expected_revision and json.dumps(
+            current.model_dump(mode="json", include=content), sort_keys=True
+        ) == json.dumps(payload.model_dump(mode="json", include=content), sort_keys=True)
 
     # -------------------------------------------------------------------------
     def delete(self, project_id: UUID) -> bool:

@@ -19,6 +19,7 @@ from domain.graph import (
 from services.errors import (
     GraphPersistenceError,
     RevisionConflictError,
+    UnknownNodeDefinitionError,
 )
 from services.project_service import ProjectService
 
@@ -121,6 +122,8 @@ def import_project(
     service: ProjectService = Depends(get_project_service),
 ) -> ProjectDocument:
     try:
-        return service.create(payload.project)
+        return service.import_project(payload.project)
+    except UnknownNodeDefinitionError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except GraphPersistenceError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

@@ -9,7 +9,7 @@ import { AppResourcesService } from '../../core/state/app-resources.service'
 import { preferredBackend, preferredBackendForApi } from '../../core/state/runtime-selection'
 import type { ExecutionBackend, ExecutionBackendStatus, ProjectDocument, ValidationResult, ValidationState } from '../../domain/types'
 import { executionBackendShortLabels } from '../../domain/types'
-import type { GraphEditorSession } from '../../domain/graph-mapper'
+import { sessionToGraph, type GraphEditorSession } from '../../domain/graph-mapper'
 import { GraphEditorStore } from './state/graph-editor.store'
 import { BuilderTabsStore, shouldReuseProjectTab, type BuilderTab, type NewBuilderTab } from './state/builder-tabs.store'
 import { GraphCanvasComponent } from './components/graph-canvas.component'
@@ -41,7 +41,7 @@ function projectTabInput(project: ProjectDocument, graph: GraphEditorSession): N
     validation: null,
     validationExpanded: false,
     validationHeight: DEFAULT_VALIDATION_HEIGHT,
-    savedBaseline: draftSnapshot(project.name, project.description, project.execution_backend, project.keras_enabled, project.graph),
+    savedBaseline: draftSnapshot(project.name, project.description, project.execution_backend, project.keras_enabled, sessionToGraph(graph)),
   }
 }
 
@@ -442,6 +442,7 @@ export class ModelBuilderPageComponent {
   async save(): Promise<void> {
     const tab = this.activeTab(); if (!tab) return
     if (this.hasInvalidParameters()) { this.notice.set('Fix invalid parameter values before saving the model.'); return }
+    if (tab.projectId && !tab.dirty) { this.notice.set('No changes to save.'); return }
     this.busy.set(true)
     try {
       const graph = this.store.toGraph()

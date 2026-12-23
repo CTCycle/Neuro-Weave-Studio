@@ -24,6 +24,16 @@ class GraphPersistenceError(RuntimeError):
 
 
 ###############################################################################
+class UnknownNodeDefinitionError(ValueError):
+    # -------------------------------------------------------------------------
+    def __init__(self, definitions: list[str]) -> None:
+        super().__init__(
+            "The project uses nodes that are not available in this installation: "
+            f"{', '.join(definitions)}. Add the missing custom nodes, then import it again."
+        )
+
+
+###############################################################################
 class CompilationRejectedError(ValueError):
     # -------------------------------------------------------------------------
     def __init__(self, diagnostics: list[ValidationDiagnostic]) -> None:
