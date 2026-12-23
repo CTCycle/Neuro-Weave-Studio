@@ -470,7 +470,8 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
           name: `NW-T4-01 ${profile.id} ${Date.now()}`,
           description: `Fresh six-profile runtime matrix: ${profile.label}`,
           execution_backend: 'pytorch',
-          keras_enabled: true,
+          // Start from the other API so that selecting the profile is a real change to save.
+          keras_enabled: profile.api !== 'keras',
           graph: smokeGraph(),
         },
       })
