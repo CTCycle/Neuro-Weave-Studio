@@ -1,6 +1,6 @@
 # Project Status and Validation Record
 
-Last updated: 2026-12-18
+Last updated: 2026-12-23
 
 This ledger records the latest meaningful validation by product area and the boundaries of each claim. Architecture and ontology documents remain the source of behavior contracts; this file does not replace them.
 
@@ -37,19 +37,20 @@ The latest broad application-behavior evidence is from source revision bcca2e63e
 | Project and dataset persistence | VALIDATED. Project revision-number workflows passed on source revision d42bda2330581461fff2e52663780d0ea3fa5e53 (2026-09-23). Dataset metadata workflows passed on source revision 0ab274d51ad511cbda3a55c5a4599aade28d5404 (2026-09-25), covering inspection/revalidation, relink, and declarative Processing/Split persistence. | Revision rows retain version numbers and timestamps only; earlier graph and execution-profile state is not restorable. Dataset bytes remain external. Split settings do not create partitions or training data. | [Persistence](architecture/persistence.md), [serialization and versioning](ontology/serialization_and_versioning.md), [dataset management](architecture/dataset_management.md) |
 | Settings and deployment configuration | VALIDATED at source revision `bbe7ba3919e318b4076d1f42940177245e89f22` (2026-10-21). The Settings and Environment UI was visually inspected in the in-app Browser; 42 focused backend tests, 104 frontend unit tests, and 11 settings/database/runtime browser tests passed. Evidence covers application settings autosave, reload, debounce and failed-write rollback; runtime preference persistence and fallback/rejection paths; SQLite validation, invalid-target rejection, independent settings across databases, restoration, and active-job switch blocking. The live `/runtime-config.json` used the `/api` default with `no-store`; local `.env` cleanup removed two unused keys and all remaining keys were checked against consumers and `.env.example`. | Runtime browser device metadata was mocked. The configuration contract is SQLite-only, and this does not claim hardware execution or exhaustive runtime coverage. The 47-gate campaign count is unchanged. | [Configuration](runtime/configuration.md), [validation strategy](development/validation_strategy.md) |
 | Startup, concurrency, and recovery | PARTIAL because NW-T5-04 and NW-T5-05 remain UNTESTED. NW-T0-02 remains PASS: ordinary launcher readiness and cleanup passed on 2026-10-19 under Windows PowerShell 5.1 and PowerShell 7. NW-T5-01 is PASS at explicitly bounded controlled-failure scope (2026-10-25; source revision `0ea67a1`): injected worker-import failure returned `worker_failed` without fallback, preserved health, cleaned the failed workspace, and was followed by successful same-profile smoke inference; injected repository `URLError` returned 503 without persisting the definition and later resolution succeeded. The two focused recovery tests and the full backend suite passed. Earlier bounded evidence includes the occupied-port approval/rejection matrix, eight-case frontend build-state/recovery matrix, focused launcher contract suite (14 passed), single-server SQLite browser matrix (60 workflows), and export failure injections. NW-T5-03 PASS for the browser-only scope (2026-10-20, tested implementation revision `4c37c19bdd51b36f267e9179396acff177988272`): the Codex in-app Browser inspected all eight core routes; Builder keyboard selection, status announcement, Escape cancellation, and connection completion worked. Existing Playwright accessibility checks passed 2/2 and graph-connection workflow passed 1/1. | Natural runtime import failures/crashes and external outages are explicitly excluded from NW-T5-01 acceptance criteria because no stable, reproducible trigger is available; its pass claim covers controlled injection and recovery only. NW-T5-03 does not establish screen-reader acceptance or WCAG conformance; manual assistive-technology evaluation remains unvalidated. NW-T5-04 remains UNTESTED because comparable timing criteria are undefined; NW-T5-05 remains UNTESTED pending separate gate-closure criteria. | [Startup](runtime/startup.md), [validation strategy](development/validation_strategy.md), [export pipeline](architecture/export_pipeline.md) |
-| Repository quality gates | VALIDATED on 2026-12-18 for v1.0.2; see the release validation below. TensorFlow, PyTorch, and JAX parity selections last ran in full at `0ea67a1` (2026-10-25, 39/39 each) and run in CI on every push. | Browser runs used one worker and CPU-only execution. | [Testing strategy](development/testing_strategy.md), [CI workflow](../../.github/workflows/ci.yml) |
+| Repository quality gates | VALIDATED on 2026-12-23 for v1.0.3; see the release validation below. TensorFlow, PyTorch, and JAX parity selections last ran in full at `0ea67a1` (2026-10-25, 39/39 each) and run in CI on every push. | Browser runs used one worker and CPU-only execution. | [Testing strategy](development/testing_strategy.md), [CI workflow](../../.github/workflows/ci.yml) |
 
-## 2026-12-18 v1.0.2 release validation
+## 2026-12-23 v1.0.3 release validation
 
-Source: `develop` at feaf8a1 unless stated. Environment: Windows 11 with PyTorch, TensorFlow, and JAX installed.
+Source: the 1.0.3 working tree based on `develop` at 325d800. Environment: Windows 11 with PyTorch and JAX installed; TensorFlow and the optional export packages were not. The [CI workflow](../../.github/workflows/ci.yml) covers TensorFlow, the PyTorch ONNX and SafeTensors exports, and the full browser suite on Linux.
 
-- PASSED: the full backend suite (972 passed, 1 opt-in network test skipped), 107 frontend unit tests, ESLint, and Ruff.
-- PASSED on Linux CI at d997a14: the full browser suite (175 passed, 2 skipped).
-- Local browser suite at e9ee2dd: 170 passed, 1 failed, 1 skipped, 5 not run. The failure was a validation page left at `running` after one dropped status request. It is fixed in 613751a; the affected group and the settings and job workflows then passed 20/20 at feaf8a1.
-- PASSED through the launcher on port 9850: clean install, automatic frontend rebuild, Ctrl+C shutdown with port release, and saved data after a restart. All primary routes were inspected at 1440x900; Models, Compilation, Environment, and Builder also at 375x812.
-- PASSED for one Keras/PyTorch model: CPU and CUDA (RTX 3060) functional validation, cancellation, and Keras, Keras weights, ONNX, and SafeTensors export on the GPU.
-- PASSED: a database created by v1.0.1 opened in a new installation folder with its project, custom metric, and settings.
-- NOT TESTED: stopping the launcher with Enter, native-profile GPU execution, and assistive technology.
+- PASSED: 107 frontend unit tests, ESLint, Ruff, and the production build. In the backend suite only the nine ONNX and SafeTensors export tests failed, because their packages were missing.
+- Local browser suite: 164 passed, 2 failed, 1 skipped, 12 not run. One failure needs TensorFlow. In the other, the development server did not deliver a page chunk; the test then passed 13 times in a row.
+- PASSED: every fixed defect has a regression test that fails on the 1.0.2 code, except the **Save model** hover color, which was checked in the browser.
+- PASSED: a database created by v1.0.2 opened with its models, setting, and compiled source, and saving without changes kept revision 1.
+- PASSED: the production build served by the backend loaded all primary routes at 1440, 1024, and 390 pixels wide without console errors or page overflow.
+- NOT TESTED for 1.0.3: the launcher and GPU execution, which are unchanged since 1.0.2; ONNX and SafeTensors export from JAX profiles; and assistive technology.
+
+The v1.0.2 validation (2026-12-18) remains the latest evidence for a clean launcher install and restart, the v1.0.1 database upgrade, and CUDA (RTX 3060) validation, cancellation, and Keras, ONNX, and SafeTensors export of one Keras/PyTorch model. Stopping the launcher with Enter and native-profile GPU execution have not been tested.
 
 ## Product and validation boundaries
 
@@ -61,15 +62,11 @@ Source: `develop` at feaf8a1 unless stated. Environment: Windows 11 with PyTorch
 
 ## Open issues
 
-Reported by the functional audits of 2026-11-01, 2026-11-09, and 2026-12-01. Not fixed in 1.0.2 and not re-tested for it.
+Reported by the functional audits of 2026-11-01, 2026-11-09, and 2026-12-01. Not fixed in 1.0.3 and not re-tested for it.
 
-- Leaving the Export page loses the job status and download link; the export finishes on the server and can be run again.
-- A save without changes creates a revision and discards the compiled source; an untouched example can open as modified.
 - Dataset inspection does not warn when missing values or mixed content change a column's type.
-- Project import accepts unknown node definitions, and the Builder then cannot open the model.
 - The custom formula editor does not list the supported LaTeX functions, and some API errors show raw validation text.
 - Default losses and metrics are not chosen from the output type; check them before compiling.
-- **Test connection** in database settings creates the database file when it does not exist.
 - Node backend-support notes can contradict the compatibility badge, and time-series dataset selectors can show no selection.
 - At narrow widths, later navigation links are reachable only by scrolling the navigation row.
 
