@@ -1,6 +1,6 @@
 # Testing Strategy
 
-Last updated: 2026-10-18
+Last updated: 2026-12-23
 
 The automated suite protects domain invariants, execution safety, persistence, and important user workflows. Keep tests where failures could corrupt a graph, select an unintended implementation, publish an invalid artifact, or block a core workflow. The [validation strategy](validation_strategy.md) defines evidence boundaries; the [status ledger](../project_status_ledger.md) records the latest scoped results.
 
@@ -21,7 +21,7 @@ npm run build
 npm run e2e
 ~~~
 
-Focused backend tests live in app/tests; frontend unit tests live beside source files; Playwright end-to-end specs live in app/client/e2e. The CI workflow in .github/workflows/ci.yml defines the automated repository checks.
+Focused backend tests live in app/tests; frontend unit tests live beside source files; Playwright end-to-end specs live in app/client/e2e. The CI workflow in .github/workflows/ci.yml defines the automated repository checks. It splits the browser tests into four parallel jobs, each with its own backend and database, and skips a push to `main` when that commit already passed on `develop`.
 
 ## Coverage boundaries
 
