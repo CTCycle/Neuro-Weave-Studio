@@ -1,8 +1,22 @@
 # Changelog
 
-Last updated: 2026-12-18
+Last updated: 2026-12-23
 
 ## [Unreleased]
+
+## [1.0.3] - 2026-12-23
+
+### Improvements
+
+- The Export page has a **Download** button for a finished export and shows its filename and model revision.
+
+### Bug fixes
+
+- The Export page finds a running or finished export again after you leave or reload it.
+- Saving a model without changes keeps its revision and compiled source, and an untouched example opens as saved instead of modified.
+- Importing a project that uses nodes missing from the installation is rejected and names them. Such a project was imported before but could not be opened in the Builder.
+- **Test connection** in the database settings no longer creates or changes the database file.
+- **Save model** stays readable while the pointer is over it.
 
 ## [1.0.2] - 2026-12-18
 
