@@ -521,7 +521,7 @@ button, a { transition: border-color .15s ease, background .15s ease, color .15s
 .builder-history { display: flex; flex: 0 0 auto; gap: 1px; margin-left: 1px; border-left: 0; padding-left: 0; }
 .builder-toolbar button { min-width: 28px; min-height: 28px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 0 7px; border: 1px solid transparent; border-radius: 0; background: transparent; cursor: pointer; white-space: nowrap; font-size: 11px; line-height: 1.1; }
 .builder-toolbar button svg { width: 14px; height: 14px; flex: 0 0 auto; }
-.builder-toolbar button:hover { background: var(--surface-2); }
+.builder-toolbar button:hover:not(.primary) { background: var(--surface-2); }
 .builder-toolbar button:disabled { cursor: not-allowed; opacity: .4; }
 .builder-toolbar .primary { border-color: var(--accent); background: var(--accent); color: #18110d; font-weight: 700; }
 .builder-toolbar .secondary { border-color: transparent; background: transparent; color: var(--text); }
@@ -662,7 +662,7 @@ button, a { transition: border-color .15s ease, background .15s ease, color .15s
 .model-export-state.export-error strong { color: var(--text); font-size: 11px; }
 .model-export-state.export-error span { color: var(--muted); font-size: 10px; line-height: 1.45; }
 .model-export-state.export-error button { align-self: flex-start; min-height: 30px; margin-top: 4px; }
-.model-export-job { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin: 0 20px 12px; padding: 10px 12px; border: 1px solid rgba(101,201,212,.34); border-radius: 7px; background: rgba(23,43,49,.72); }
+.model-export-job { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 14px; margin: 0 20px 12px; padding: 10px 12px; border: 1px solid rgba(101,201,212,.34); border-radius: 7px; background: rgba(23,43,49,.72); }
 .model-export-job.failed { border-color: rgba(239,106,114,.42); background: rgba(56,24,29,.42); }
 .model-export-job.succeeded { border-color: rgba(103,201,139,.4); }
 .model-export-job > div { display: flex; min-width: 0; flex-direction: column; gap: 4px; }
@@ -688,6 +688,7 @@ button, a { transition: border-color .15s ease, background .15s ease, color .15s
   .model-export-footer > div { width: 100%; }
   .model-export-footer > div button { flex: 1; }
   .model-export-job, .model-export-notice { margin-inline: 14px; }
+  .model-export-job small { white-space: normal; overflow-wrap: anywhere; }
   .export-format-list { grid-template-columns: 1fr; }
 }
 
