@@ -17,6 +17,7 @@ from configurations.database_config import (
     write_database_config,
 )
 from configurations.settings import Settings
+from repositories.initializer import check_database
 from repositories.session import RepositoryContext, create_repository_context
 
 LOGGER = logging.getLogger(__name__)
@@ -168,23 +169,10 @@ class DatabaseConfigurationService:
         return settings
 
     # -------------------------------------------------------------------------
-    async def test(self, candidate: DatabaseConfig) -> None:
-        operation = asyncio.create_task(self._test(candidate))
-        try:
-            await asyncio.shield(operation)
-        except asyncio.CancelledError:
-            await operation
-            raise
-
-    # -------------------------------------------------------------------------
-    async def _test(self, candidate: DatabaseConfig) -> None:
+    async def test(self, candidate: DatabaseConfig) -> bool:
+        """Return whether the candidate schema is ready, without changing the candidate."""
         async with self._configuration_operation_lock:
-            if self.config is not None and candidate.sqlite_path == self.config.sqlite_path:
-                async with self.pause_requests():
-                    context = await asyncio.to_thread(self._prepare_context, candidate)
-            else:
-                context = await asyncio.to_thread(self._prepare_context, candidate)
-            context.dispose()
+            return await asyncio.to_thread(check_database, candidate.to_database_settings())
 
     # -------------------------------------------------------------------------
     async def activate(

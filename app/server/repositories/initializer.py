@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import logging
+import tempfile
 from pathlib import Path
 
 from alembic import command
@@ -11,7 +12,7 @@ from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from alembic.util.exc import CommandError
-from sqlalchemy import inspect, text
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import Connection
 
 from configurations.settings import DatabaseSettings
@@ -24,7 +25,7 @@ from repositories import (
 from repositories import (
     models as _models,  # pyright: ignore[reportUnusedImport]  # noqa: F401 - register ORM tables
 )
-from repositories.backend import SQLiteBackend
+from repositories.backend import SQLiteBackend, build_sqlite_url
 from repositories.base import Base
 from repositories.migration_lock import database_migration_lock
 
@@ -79,9 +80,7 @@ def _validate_known_revisions(current_heads: tuple[str, ...], script: ScriptDire
 
 
 ###############################################################################
-def _run_migrations(connection: Connection) -> None:
-    config = _alembic_config(connection)
-    script, expected_head = _script_directory(config)
+def _validated_current_heads(connection: Connection, script: ScriptDirectory) -> tuple[str, ...]:
     current_heads = _current_heads(connection)
     _validate_known_revisions(current_heads, script)
 
@@ -94,6 +93,27 @@ def _run_migrations(connection: Connection) -> None:
             f"Tables found: {found_tables}. Back up/export the data before "
             "configuring a new database."
         )
+    return current_heads
+
+
+###############################################################################
+def _validate_table_set(connection: Connection) -> None:
+    actual_tables = frozenset(inspect(connection).get_table_names()) - {ALEMBIC_VERSION_TABLE}
+    expected_tables = frozenset(Base.metadata.tables)
+    if actual_tables != expected_tables:
+        unexpected = sorted(actual_tables - expected_tables)
+        missing = sorted(expected_tables - actual_tables)
+        raise RuntimeError(
+            "Database reached the Alembic head but its managed table set does not "
+            f"match the application metadata (missing={missing}, unexpected={unexpected})."
+        )
+
+
+###############################################################################
+def _run_migrations(connection: Connection) -> None:
+    config = _alembic_config(connection)
+    script, expected_head = _script_directory(config)
+    current_heads = _validated_current_heads(connection, script)
 
     if current_heads == (expected_head,):
         LOGGER.info("Database schema is already at Alembic head %s", expected_head)
@@ -110,15 +130,7 @@ def _run_migrations(connection: Connection) -> None:
             "Database migration completed without reaching the expected Alembic head "
             f"{expected_head}; current heads are {final_heads or 'none'}."
         )
-    actual_tables = frozenset(inspect(connection).get_table_names()) - {ALEMBIC_VERSION_TABLE}
-    expected_tables = frozenset(Base.metadata.tables)
-    if actual_tables != expected_tables:
-        unexpected = sorted(actual_tables - expected_tables)
-        missing = sorted(expected_tables - actual_tables)
-        raise RuntimeError(
-            "Database reached the Alembic head but its managed table set does not "
-            f"match the application metadata (missing={missing}, unexpected={unexpected})."
-        )
+    _validate_table_set(connection)
     foreign_keys_enabled = connection.execute(text("PRAGMA foreign_keys")).scalar_one()
     if foreign_keys_enabled != 1:
         raise RuntimeError("SQLite foreign-key enforcement is disabled after migration.")
@@ -141,3 +153,35 @@ def initialize_database(settings: DatabaseSettings) -> SQLiteBackend:
         backend.engine.dispose()
         raise
     return backend
+
+
+###############################################################################
+def check_database(settings: DatabaseSettings) -> bool:
+    """Check a database location without creating or changing it.
+
+    Return True when the current schema is ready, or False when activating the
+    location would first have to create or upgrade it.
+    """
+
+    db_path = settings.sqlite_path.resolve()
+    if not db_path.exists():
+        folder = next(parent for parent in db_path.parents if parent.exists())
+        with tempfile.TemporaryFile(dir=folder):  # Windows access flags ignore folder permissions.
+            return False
+    engine = create_engine(
+        build_sqlite_url(db_path), connect_args={"timeout": settings.connect_timeout}
+    )
+    try:
+        with engine.connect() as connection:
+            script, expected_head = _script_directory(_alembic_config(connection))
+            if _validated_current_heads(connection, script) != (expected_head,):
+                ready = False
+            else:
+                _validate_table_set(connection)
+                ready = True
+            # Taking the write lock proves that the file is writable without changing it.
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            connection.exec_driver_sql("ROLLBACK")
+            return ready
+    finally:
+        engine.dispose()

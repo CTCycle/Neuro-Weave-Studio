@@ -152,14 +152,18 @@ async def test_database_connection(
     database_configuration: DatabaseConfigurationService = request.app.state.database_configuration
     try:
         candidate = payload.to_config()
-        await database_configuration.test(candidate)
+        ready = await database_configuration.test(candidate)
     except Exception as error:
         raise HTTPException(status_code=422, detail=f"Connection test failed: {error}") from error
     return DatabaseTestResponse(
         success=True,
         backend=candidate.backend,
         sqlite_path=str(candidate.sqlite_path),
-        message="SQLite connection and required schema are ready.",
+        message=(
+            "SQLite connection and required schema are ready."
+            if ready
+            else "This location is available. Switching will create the database here."
+        ),
     )
 
 
