@@ -44,7 +44,7 @@ The latest broad application-behavior evidence is from source revision bcca2e63e
 Source: the 1.0.3 working tree based on `develop` at 325d800. Environment: Windows 11 with PyTorch and JAX installed; TensorFlow and the optional export packages were not. The [CI workflow](../../.github/workflows/ci.yml) covers TensorFlow, the PyTorch ONNX and SafeTensors exports, and the full browser suite on Linux.
 
 - PASSED: 107 frontend unit tests, ESLint, Ruff, and the production build. In the backend suite only the nine ONNX and SafeTensors export tests failed, because their packages were missing.
-- Local browser suite: 164 passed, 2 failed, 1 skipped, 12 not run. One failure needs TensorFlow. In the other, the development server did not deliver a page chunk; the test then passed 13 times in a row.
+- Local browser suite: 164 passed, 2 failed, 1 skipped, 12 not run. The six-profile runtime test expected a save request for an unchanged model; it now starts from a different profile and passes for the PyTorch and JAX profiles, while its TensorFlow profiles run in CI. In the other failure, the development server did not deliver a page chunk; the test then passed 13 times in a row.
 - PASSED: every fixed defect has a regression test that fails on the 1.0.2 code, except the **Save model** hover color, which was checked in the browser.
 - PASSED: a database created by v1.0.2 opened with its models, setting, and compiled source, and saving without changes kept revision 1.
 - PASSED: the production build served by the backend loaded all primary routes at 1440, 1024, and 390 pixels wide without console errors or page overflow.
