@@ -2471,7 +2471,7 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo, type Lo
         parameters: { units: 4, return_sequences: true },
         staticOutputShape: [null, 4, 4],
         runtimeOutputShape: [1, 4, 4],
-        staticParameterCount: 32,
+        staticParameterCount: 36,
         runtimeParameterCount: 36,
       },
       {
@@ -2491,7 +2491,7 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo, type Lo
         parameters: { units: 4, return_sequences: true },
         staticOutputShape: [null, 4, 4],
         runtimeOutputShape: [1, 4, 4],
-        staticParameterCount: 128,
+        staticParameterCount: 144,
         runtimeParameterCount: 144,
       },
       {
@@ -2501,7 +2501,7 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo, type Lo
         parameters: { cell: 'simple_rnn', units: 4, return_sequences: true, merge_mode: 'concat' },
         staticOutputShape: [null, 4, 8],
         runtimeOutputShape: [1, 4, 8],
-        staticParameterCount: 64,
+        staticParameterCount: 72,
         runtimeParameterCount: 72,
       },
       {
@@ -2511,7 +2511,7 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo, type Lo
         parameters: { cell: 'simple_rnn', units: 4, layers: 2, return_sequences: true },
         staticOutputShape: [null, 4, 4],
         runtimeOutputShape: [1, 4, 4],
-        staticParameterCount: 68,
+        staticParameterCount: 76,
         runtimeParameterCount: 76,
       },
     ]

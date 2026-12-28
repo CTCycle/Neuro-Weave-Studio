@@ -135,9 +135,9 @@ function fanOutGraph() {
   }
 }
 
-async function createProject(request: APIRequestContext, name: string, modelGraph = graph()): Promise<CreatedProject> {
+async function createProject(request: APIRequestContext, name: string, modelGraph = graph(), kerasEnabled = true): Promise<CreatedProject> {
   const response = await request.post('/api/projects', {
-    data: { name, description: 'Browser regression fixture', execution_backend: 'pytorch', keras_enabled: true, graph: modelGraph },
+    data: { name, description: 'Browser regression fixture', execution_backend: 'pytorch', keras_enabled: kerasEnabled, graph: modelGraph },
   })
   expect(response.ok()).toBeTruthy()
   return response.json() as Promise<CreatedProject>
@@ -1509,6 +1509,69 @@ test('keeps read-only previews, compact Builder controls, and modal bounds usabl
   }
 })
 
+type WorkflowNode = { definition: string; parameters?: Record<string, unknown>; from?: string[]; port?: string; shape: number[] }
+
+// One representative model per node family, alternating Keras and native execution.
+const representativeWorkflows: Array<{ name: string; keras: boolean; nodes: Record<string, WorkflowNode> }> = [
+  {
+    name: 'dense classifier', keras: false, nodes: {
+      features: { definition: 'input.tabular', parameters: { shape: [8] }, shape: [1, 8] },
+      hidden: { definition: 'layer.dense', parameters: { units: 6, activation: 'relu' }, from: ['features'], shape: [1, 6] },
+      classes: { definition: 'layer.dense', parameters: { units: 3, activation: 'softmax' }, from: ['hidden'], shape: [1, 3] },
+      prediction: { definition: 'output.classification', from: ['classes'], shape: [1, 3] },
+    },
+  },
+  {
+    name: 'convolutional classifier', keras: true, nodes: {
+      image: { definition: 'input.image', parameters: { shape: [8, 8, 3] }, shape: [1, 8, 8, 3] },
+      convolution: { definition: 'conv.conv2d', parameters: { filters: 4, kernel_size: [3, 3], strides: [2, 2], padding: 'same' }, from: ['image'], shape: [1, 4, 4, 4] },
+      pooling: { definition: 'conv.max_pool2d', from: ['convolution'], shape: [1, 2, 2, 4] },
+      flat: { definition: 'layer.flatten', from: ['pooling'], shape: [1, 16] },
+      classes: { definition: 'layer.dense', parameters: { units: 3, activation: 'softmax' }, from: ['flat'], shape: [1, 3] },
+      prediction: { definition: 'output.classification', from: ['classes'], shape: [1, 3] },
+    },
+  },
+  {
+    name: 'recurrent regressor', keras: false, nodes: {
+      sequence: { definition: 'input.sequence', parameters: { shape: [5, 4] }, shape: [1, 5, 4] },
+      encoder: { definition: 'recurrent.lstm', parameters: { units: 3 }, from: ['sequence'], shape: [1, 3] },
+      estimate: { definition: 'layer.dense', parameters: { units: 1 }, from: ['encoder'], shape: [1, 1] },
+      prediction: { definition: 'output.regression', from: ['estimate'], shape: [1, 1] },
+    },
+  },
+  {
+    name: 'transformer encoder', keras: true, nodes: {
+      sequence: { definition: 'input.sequence', parameters: { shape: [4, 8] }, shape: [1, 4, 8] },
+      encoder: { definition: 'transformer.encoder_block', parameters: { num_heads: 2, key_dim: 4 }, from: ['sequence'], port: 'query', shape: [1, 4, 8] },
+      pooled: { definition: 'conv.global_pool1d', from: ['encoder'], shape: [1, 8] },
+      prediction: { definition: 'output.regression', from: ['pooled'], shape: [1, 8] },
+    },
+  },
+  {
+    name: 'multi-input arithmetic', keras: false, nodes: {
+      left: { definition: 'input.tensor', parameters: { shape: [4] }, shape: [1, 4] },
+      right: { definition: 'input.tensor', parameters: { shape: [4] }, shape: [1, 4] },
+      total: { definition: 'math.add', from: ['left', 'right'], port: 'inputs', shape: [1, 4] },
+      result: { definition: 'math.multiply', from: ['total', 'left'], port: 'inputs', shape: [1, 4] },
+      prediction: { definition: 'output.regression', from: ['result'], shape: [1, 4] },
+    },
+  },
+]
+
+function workflowGraph(nodes: Record<string, WorkflowNode>) {
+  const entries = Object.entries(nodes)
+  return {
+    ...graph(),
+    nodes: entries.map(([id, node], index) => ({
+      id, definition_id: node.definition, definition_version: 1, label: id,
+      position: { x: 48 + index * 300, y: 144 + (index % 2) * 160 }, parameters: node.parameters ?? {},
+    })),
+    edges: entries.flatMap(([id, node]) => (node.from ?? []).map((source, index) => ({
+      id: `${id}-${index}`, source_node_id: source, source_port_id: 'output', target_node_id: id, target_port_id: node.port ?? 'input',
+    }))),
+  }
+}
+
 test.describe('workflow runtime jobs', () => {
   // RuntimeController intentionally leases one CPU device per backend process.
   // Keep job-bearing workflows serial while leaving fixture-only workflows parallel.
@@ -1560,4 +1623,74 @@ test.describe('workflow runtime jobs', () => {
     test.setTimeout(180_000)
     await inspectsSequenceTensorsAndDeletesSessions({ page, request })
   })
+  for (const workflow of representativeWorkflows) {
+    test(`edits, saves, validates, inspects, and runs a ${workflow.name}`, async ({ page, request }) => {
+      test.setTimeout(240_000)
+      const nodeIds = Object.keys(workflow.nodes)
+      const editedId = nodeIds.at(-2)!
+      const fixture = await createProject(request, `${workflow.name} ${Date.now()}`, workflowGraph(workflow.nodes), workflow.keras)
+      const canvasNodes = page.locator('.nw-flow-node')
+      try {
+        await page.goto(`/builder/${fixture.id}`)
+        await expect(canvasNodes).toHaveCount(nodeIds.length)
+        await waitForCanvasFit(page)
+        await canvasNodes.filter({ hasText: editedId }).click()
+        await page.keyboard.press('Control+c')
+        await page.keyboard.press('Control+v')
+        await expect(canvasNodes).toHaveCount(nodeIds.length + 1)
+        await page.keyboard.press('Delete')
+        await expect(canvasNodes).toHaveCount(nodeIds.length)
+
+        await canvasNodes.filter({ hasText: editedId }).click()
+        await page.getByLabel('Label').fill('Inspected step')
+        const saved = page.waitForResponse((response) => response.url().endsWith(`/api/projects/${fixture.id}`) && response.request().method() === 'PUT')
+        await page.getByRole('button', { name: 'Save model', exact: true }).click()
+        expect((await saved).ok()).toBeTruthy()
+        await page.reload()
+        await expect(canvasNodes).toHaveCount(nodeIds.length)
+
+        await page.getByRole('button', { name: 'Validate', exact: true }).click()
+        await expect(page.locator('.validation-panel')).toHaveAttribute('data-validation-state', 'ready', { timeout: 30_000 })
+        await canvasNodes.filter({ hasText: 'Inspected step' }).click({ button: 'right' })
+        const inspectAction = page.getByRole('menuitem', { name: 'Inspect tensor', exact: true })
+        await expect(inspectAction).toBeEnabled({ timeout: 75_000 })
+        const sessionResponse = page.waitForResponse((response) => /\/api\/tensor-inspections\/[a-f0-9]{32}$/.test(response.url()) && response.request().method() === 'GET', { timeout: 90_000 })
+        await inspectAction.click()
+        const session = await (await sessionResponse).json() as {
+          id: string
+          runtime_api: string
+          nodes: Array<{ node_id: string; outputs: Array<{ id: string; shape: number[] }> }>
+        }
+        expect(session.runtime_api).toBe(workflow.keras ? 'keras' : 'native')
+        expect(Object.fromEntries(session.nodes.map((node) => [node.node_id, node.outputs[0]?.shape])))
+          .toEqual(Object.fromEntries(Object.entries(workflow.nodes).map(([id, node]) => [id, node.shape])))
+
+        const values = async (nodeId: string): Promise<number[]> => {
+          const tensor = session.nodes.find((node) => node.node_id === nodeId)!.outputs[0]
+          const view = await request.post(`/api/tensor-inspections/${session.id}/view`, { data: { tensor_id: tensor.id } })
+          expect(view.ok()).toBeTruthy()
+          return ((await view.json()) as { values: number[][] }).values.flat()
+        }
+        if (nodeIds.includes('classes')) {
+          expect((await values('classes')).reduce((sum, value) => sum + value, 0)).toBeCloseTo(1, 4)
+        }
+        if (nodeIds.includes('total')) {
+          const [left, right, result] = [await values('left'), await values('right'), await values('result')]
+          result.forEach((value, index) => expect(value).toBeCloseTo((left[index] + right[index]) * left[index], 4))
+        }
+        await page.getByRole('dialog').getByRole('button', { name: 'Close tensor inspection' }).click()
+
+        await page.goto(`/models/${fixture.id}/validation`)
+        await expect(page.getByText(workflow.keras ? /keras · pytorch ·/i : /native · pytorch ·/i)).toBeVisible({ timeout: 75_000 })
+        const submission = page.waitForResponse((response) => response.url().endsWith('/api/execution/jobs') && response.request().method() === 'POST')
+        await page.getByRole('button', { name: 'Run functional validation', exact: true }).click()
+        const job = await (await submission).json() as { id: string }
+        await expect(page.getByText(/Completed on/)).toBeVisible({ timeout: 90_000 })
+        const finished = await (await request.get(`/api/execution/jobs/${job.id}`)).json() as { state: string }
+        expect(finished.state).toBe('succeeded')
+      } finally {
+        await deleteProject(request, fixture.id)
+      }
+    })
+  }
 })
