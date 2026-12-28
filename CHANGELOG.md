@@ -1,8 +1,34 @@
 # Changelog
 
-Last updated: 2026-12-23
+Last updated: 2026-12-28
 
 ## [Unreleased]
+
+### Breaking changes
+
+- Removed 15 nodes that duplicated another one; the catalog now has 134. Models and project bundles that use a removed node must be rebuilt with its replacement:
+
+  | Removed | Use instead |
+  | --- | --- |
+  | `merge.add`, `merge.subtract`, `merge.multiply`, `merge.divide`, `merge.maximum`, `merge.minimum`, `merge.matmul`, `merge.concatenate`, `merge.stack` | the node with the same name under `math.` |
+  | `merge.dot`, `math.dot` | `math.matmul` |
+  | `math.ravel` | `math.flatten` |
+  | `math.index` | `math.slice` |
+  | `merge.skip`, `transformer.residual` | `merge.residual` |
+
+### Improvements
+
+- Settings a backend cannot run, impossible reshapes, out-of-range indices, and invalid split counts are reported on the node instead of failing during execution.
+- Keras import keeps strides, dilation, groups, padding, axis, and recurrent settings, and names the regularizers and constraints it does not import.
+
+### Bug fixes
+
+- Native TensorFlow, PyTorch, and JAX models now compute the same results as Keras for transposed, dilated, and grouped convolutions, `same`-padded average pooling, recurrent and bidirectional layers, post-norm transformer blocks, and normalization. Export affected native models again.
+- Native TensorFlow exports initialize their weights as configured instead of with zeros.
+- Parameter counts and inferred shapes match the built model.
+- Tensor inspection shows values for native models, and for every output of a Split node.
+- One saved draft with invalid settings no longer stops the whole model list from loading.
+- An unexpected error while a job is monitored marks the job as failed and frees its device.
 
 ## [1.0.3] - 2026-12-23
 

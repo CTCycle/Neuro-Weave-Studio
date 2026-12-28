@@ -1,7 +1,7 @@
 # Transformer Layers
 
-Last updated: 2026-09-01
+Last updated: 2026-12-28
 
-Attention manifests include multi-head, self, and cross-attention, positional encoding, encoder and decoder blocks, feed-forward blocks, residual links, masks, and complete stacks. Attention inputs require rank three. Concrete embedding dimensions must be divisible by the number of heads.
+Attention manifests include multi-head, self, and cross-attention, positional encoding, encoder and decoder blocks, feed-forward blocks, masks, and complete stacks. Residual links use the [Residual merge node](merge_operations.md). Attention inputs require rank three. Concrete embedding dimensions must be divisible by the number of heads.
 
-The Keras adapter implements multi-head attention, self-attention, cross-attention, sinusoidal positional encoding, residual/mask paths, feed-forward blocks, encoder and decoder blocks, and stacks. These nodes expose conditional parameters and preserve multi-port relationships in the canonical graph. Native TensorFlow, PyTorch, and JAX mappings currently report explicit compatibility diagnostics for transformer nodes; they do not fall back to identity behavior.
+Keras and the native TensorFlow, PyTorch, and JAX exporters implement every transformer node with the same residual order and normalization epsilon, for both pre-norm and post-norm blocks. Parameters a target does not support, such as attention dropout on native targets, are reported as compatibility diagnostics.
