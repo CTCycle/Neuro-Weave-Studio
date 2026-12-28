@@ -44,6 +44,7 @@ The latest broad application-behavior evidence is from source revision bcca2e63e
 Source: `develop` at a143278. Environment: Windows 11, CPU only, with TensorFlow 2.21, PyTorch 2.13, JAX 0.11, and Keras 3.15.
 
 - PASSED: configurations of all node families ran on the six execution profiles. Native outputs matched Keras, and inferred shapes and parameter counts matched the built models. The core cases are kept in `app/tests/test_node_correctness.py`.
+- PASSED: all 16 losses and 22 metrics match Keras on native TensorFlow, PyTorch, and JAX, including multi-class and sequence outputs. The cases are kept in `app/tests/test_loss_metric_correctness.py`.
 - PASSED: 1,578 backend tests. The 14 failures are ONNX and SafeTensors exports, whose packages were not installed; CI covers them.
 - PASSED: 107 frontend unit tests, ESLint, Ruff, and the production build. Pyright reports only the missing export packages.
 - Browser suite: 153 passed, 2 failed, 1 skipped, 4 not run. One failure was an outdated PyTorch parameter count, now corrected; the five affected recurrent tests pass. In the other, a page was still loading after five seconds; the test then passed nine times in a row. Five new workflow tests (dense, convolutional, recurrent, transformer, and multi-input) pass.

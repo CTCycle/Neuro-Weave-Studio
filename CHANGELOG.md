@@ -25,6 +25,8 @@ Last updated: 2026-12-28
 
 - Native TensorFlow, PyTorch, and JAX models now compute the same results as Keras for transposed, dilated, and grouped convolutions, `same`-padded average pooling, recurrent and bidirectional layers, post-norm transformer blocks, and normalization. Export affected native models again.
 - Native TensorFlow exports initialize their weights as configured instead of with zeros.
+- Losses and metrics in native models now match Keras. AUC, precision, recall, hinge, sparse categorical crossentropy with an ignored class, and several others gave wrong values or failed. Export affected native models again; values from earlier runs are not comparable.
+- Sparse categorical crossentropy works on Keras profiles when its settings include label smoothing. Keras cannot apply it, so a value other than 0 is reported as an error.
 - Parameter counts and inferred shapes match the built model.
 - Tensor inspection shows values for native models, and for every output of a Split node.
 - One saved draft with invalid settings no longer stops the whole model list from loading.

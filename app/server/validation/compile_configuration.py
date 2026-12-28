@@ -264,6 +264,43 @@ def _validate_mappings(
 
 
 ###############################################################################
+def _validate_keras_parameters(
+    configuration: Any, catalog: CompilationCatalog
+) -> list[ValidationDiagnostic]:
+    """Reject loss and metric settings that Keras has no argument for."""
+
+    compilation = configuration.compilation
+    options = {
+        "losses": {item.id: item for item in catalog.losses},
+        "metrics": {item.id: item for item in catalog.metrics},
+    }
+    selected = [("losses", loss) for loss in compilation.losses.values()] + [
+        ("metrics", metric) for metrics in compilation.metrics.values() for metric in metrics
+    ]
+    diagnostics: list[ValidationDiagnostic] = []
+    for category, value in selected:
+        option = options[category].get(value.id)
+        implementation = option.implementations.get("keras") if option is not None else None
+        if option is None or implementation is None:
+            continue
+        for parameter in option.parameters:
+            if (
+                parameter.id in implementation.unsupported_parameters
+                and value.parameters.get(parameter.id, parameter.default) != parameter.default
+            ):
+                diagnostics.append(
+                    _error(
+                        "unsupported_compile_parameter",
+                        f"{parameter.display_name} is not supported by Keras for "
+                        f"'{option.label}'; set it to {parameter.default}",
+                        parameter_id=category,
+                        details={"option": option.id, "parameter": parameter.id},
+                    )
+                )
+    return diagnostics
+
+
+###############################################################################
 def _terminal_head(graph: ModelGraph, output: ResolvedOutput) -> tuple[str | None, int | None]:
     """Find the final activation and class width for one selected output."""
 
@@ -494,6 +531,7 @@ def validate_model_configuration(
 
     configuration = graph.model_configuration.keras
     diagnostics = _validate_mappings(configuration, catalog, "the Keras runtime", resolved)
+    diagnostics.extend(_validate_keras_parameters(configuration, catalog))
     supported_initializers = frozenset(catalog.initializers)
     supported_regularizers = frozenset(catalog.regularizers)
     supported_constraints = frozenset(catalog.constraints)

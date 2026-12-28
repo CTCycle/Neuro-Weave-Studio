@@ -27,6 +27,7 @@ class CompilationImplementation(BaseModel):
     symbol: str | None = None
     adapter: str | None = None
     parameter_mapping: dict[str, str] = Field(default_factory=dict)
+    unsupported_parameters: list[str] = Field(default_factory=list)  # pyright: ignore[reportUnknownVariableType]
     notes: str | None = None
 
 
@@ -266,6 +267,7 @@ def _mapped_option(
     formula: str | None = None,
     parameters: list[ParameterDefinition] | None = None,
     keras_parameter_mapping: dict[str, str] | None = None,
+    keras_unsupported_parameters: list[str] | None = None,
     keras_adapter: str | None = None,
     tensorflow_adapter: str | None = None,
     jax_adapter: str | None = None,
@@ -284,6 +286,7 @@ def _mapped_option(
                 symbol=keras_symbol,
                 adapter=keras_adapter,
                 parameter_mapping=keras_parameter_mapping or {},
+                unsupported_parameters=keras_unsupported_parameters or [],
             ),
             "pytorch": CompilationImplementation(supported=True, adapter=pytorch_adapter),
             "tensorflow": CompilationImplementation(supported=True, adapter=tensorflow_adapter),
@@ -783,6 +786,7 @@ def _build_compilation_catalog() -> CompilationCatalog:
                 supported_tasks=["multiclass_classification"],
                 target_contract="class_index",
                 activation_contract=["softmax"],
+                keras_unsupported_parameters=["label_smoothing"],
                 formula=r"\operatorname{SCCE}=-\frac{1}{n}\sum_{i=1}^{n}\log(\hat p_{i,y_i})",
                 parameters=[
                     _boolean(
@@ -1136,7 +1140,7 @@ def _build_compilation_catalog() -> CompilationCatalog:
                         "Number of thresholds",
                         200,
                         "Number of thresholds used to approximate the curve.",
-                        minimum=1,
+                        minimum=2,
                     ),
                     _enum(
                         "curve",

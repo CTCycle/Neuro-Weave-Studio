@@ -270,7 +270,7 @@ class KerasSourceExporter(SourceExporter):
         arguments = {
             implementation.parameter_mapping.get(key, key): parameter_value
             for key, parameter_value in (value.parameters if value else {}).items()
-            if key in accepted
+            if key in accepted and key not in implementation.unsupported_parameters
         }
         rendered = ", ".join(f"{key}={item!r}" for key, item in arguments.items())
         return f"keras.{namespace}.{implementation.symbol}({rendered})"

@@ -236,7 +236,7 @@ def _compile_option(category: str, value: CompilationObject, catalog: Compilatio
     kwargs = {
         implementation.parameter_mapping.get(key, key): parameter_value
         for key, parameter_value in value.parameters.items()
-        if key in accepted_parameters
+        if key in accepted_parameters and key not in implementation.unsupported_parameters
     }
     return factory(**kwargs)
 
