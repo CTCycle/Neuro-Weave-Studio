@@ -18,7 +18,7 @@ Last updated: 2026-12-28
 
 ### Improvements
 
-- Settings a backend cannot run, impossible reshapes, out-of-range indices, and invalid split counts are reported on the node instead of failing during execution.
+- Settings a backend cannot run, impossible reshapes, out-of-range indices, and invalid split counts are reported on the node instead of failing during execution. Convolution settings that TensorFlow runs only on a GPU show a warning.
 - Keras import keeps strides, dilation, groups, padding, axis, and recurrent settings, and names the regularizers and constraints it does not import.
 
 ### Bug fixes

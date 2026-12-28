@@ -285,6 +285,37 @@ def _port_configuration_error(node: NodeInstance, manifest: NodeManifest) -> str
 
 
 ###############################################################################
+def _tensorflow_cpu_diagnostics(graph: ModelGraph) -> list[ValidationDiagnostic]:
+    """Warn about Keras options that TensorFlow implements only for GPU."""
+
+    diagnostics: list[ValidationDiagnostic] = []
+    for node in graph.nodes:
+        definition_id = node.definition_id
+        if definition_id not in {"conv.conv1d", "conv.conv2d", "conv.transposed"}:
+            continue
+        limited = ["data_format"] if node.parameters.get("data_format") == "channels_first" else []
+        if definition_id == "conv.transposed":
+            dilation = node.parameters.get("dilation_rate", 1)
+            values = cast(list[object], dilation) if isinstance(dilation, list) else [dilation]
+            if any(isinstance(item, int) and item > 1 for item in values):
+                limited.append("dilation_rate")
+        diagnostics.extend(
+            ValidationDiagnostic(
+                code="tensorflow_requires_gpu",
+                severity=DiagnosticSeverity.WARNING,
+                message=(
+                    f"Keras on TensorFlow runs '{node.label or node.id}' with this "
+                    f"'{parameter_id}' only on a GPU"
+                ),
+                node_id=node.id,
+                parameter_id=parameter_id,
+            )
+            for parameter_id in limited
+        )
+    return diagnostics
+
+
+###############################################################################
 class ValidationService:
     """Application-facing graph validation service."""
 
@@ -1288,6 +1319,8 @@ class ValidationService:
                 shape_summaries = infer_shapes(
                     graph, self._catalog, execution_backend, keras_enabled
                 )
+                if execution_backend == ExecutionBackend.TENSORFLOW and keras_enabled:
+                    diagnostics.extend(_tensorflow_cpu_diagnostics(graph))
                 shape_by_port = {
                     (summary.node_id, port_id): spec
                     for summary in shape_summaries

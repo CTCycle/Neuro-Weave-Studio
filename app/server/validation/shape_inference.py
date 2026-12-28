@@ -193,6 +193,13 @@ def _normalization_axes(
         and axes != list(range(rank - len(axes), rank))
     ):
         raise ShapeInferenceError("PyTorch requires parameter 'axis' to select the trailing axes")
+    if (
+        execution_backend == ExecutionBackend.JAX
+        and keras_enabled
+        and definition_id == "layer.rms_norm"
+        and axes != [rank - 1]
+    ):
+        raise ShapeInferenceError("Keras on JAX requires parameter 'axis' to select the last axis")
     return axes
 
 
@@ -1131,6 +1138,22 @@ def infer_shapes(
                         padding=padding,
                         output_padding=None if output_padding is None else output_padding[position],
                     )
+                    if (
+                        execution_backend == ExecutionBackend.TENSORFLOW
+                        and keras_enabled
+                        and _convolution_size(
+                            shape[index],
+                            kernel=kernel[position],
+                            stride=strides[position],
+                            dilation=dilation[position],
+                            padding=padding,
+                        )
+                        != size
+                    ):
+                        raise ShapeInferenceError(
+                            "Keras on TensorFlow cannot produce this size; leave output_padding "
+                            "empty or change it"
+                        )
                 else:
                     shape[index] = _convolution_size(
                         size,
@@ -1328,6 +1351,13 @@ def infer_shapes(
                 and query.shape[0] != context.shape[0]
             ):
                 raise ShapeInferenceError("Attention query and context batch dimensions must match")
+            if (
+                execution_backend == ExecutionBackend.JAX
+                and keras_enabled
+                and parameters.get("value_dim") is not None
+                and parameters["value_dim"] != parameters.get("key_dim")
+            ):
+                raise ShapeInferenceError("Keras on JAX requires value_dim to equal key_dim")
             if node.definition_id in {
                 "transformer.encoder_block",
                 "transformer.stack",

@@ -258,6 +258,16 @@ CASES.extend(
             _spatial(2),
         ),
         (
+            "conv.depthwise",
+            {"dimensions": 1, "kernel_size": [3], "dilation_rate": [2]},
+            _spatial(1),
+        ),
+        (
+            "conv.separable",
+            {"filters": 3, "kernel_size": [3, 3], "dilation_rate": [2, 2]},
+            _spatial(2),
+        ),
+        (
             "conv.separable",
             {"dimensions": 1, "filters": 3, "kernel_size": [3], "depth_multiplier": 2},
             _spatial(1),
@@ -535,6 +545,28 @@ def test_native_batch_norm_uses_moving_statistics(backend: ExecutionBackend) -> 
     [
         ("layer.layer_norm", {"axis": 1}, [3, 4], ExecutionBackend.PYTORCH, True),
         ("layer.layer_norm", {"axis": [0]}, [3, 4], ExecutionBackend.JAX, True),
+        ("layer.rms_norm", {"axis": 1}, [3, 4], ExecutionBackend.JAX, True),
+        (
+            "attention.self",
+            {"num_heads": 2, "key_dim": 3, "value_dim": 5},
+            [5, 8],
+            ExecutionBackend.JAX,
+            True,
+        ),
+        (
+            "conv.transposed",
+            {
+                "dimensions": 1,
+                "filters": 3,
+                "kernel_size": [4],
+                "strides": [2],
+                "padding": "same",
+                "output_padding": [0],
+            },
+            [5, 2],
+            ExecutionBackend.TENSORFLOW,
+            True,
+        ),
         ("layer.batch_norm", {"axis": [1]}, [3, 4], ExecutionBackend.JAX, False),
         ("recurrent.gru", {"use_bias": False}, [5, 4], ExecutionBackend.JAX, False),
         ("recurrent.stack", {"return_state": True}, [5, 4], ExecutionBackend.JAX, True),
@@ -574,3 +606,19 @@ def test_float_only_operation_rejects_integer_input() -> None:
 
     assert not result.valid
     assert any("Cast node" in item.message for item in result.diagnostics)
+
+
+###############################################################################
+@pytest.mark.parametrize(("keras_enabled", "expected"), [(True, ["data_format"]), (False, [])])
+def test_gpu_only_tensorflow_options_are_reported(keras_enabled: bool, expected: list[str]) -> None:
+    parameters = {"filters": 3, "kernel_size": [3, 3], "data_format": "channels_first"}
+    graph = _graph("conv.conv2d", parameters, [[2, 6, 6]])
+
+    result = ValidationService(get_node_catalog()).validate(
+        graph, ExecutionBackend.TENSORFLOW, keras_enabled
+    )
+
+    assert result.valid
+    assert [
+        item.parameter_id for item in result.diagnostics if item.code == "tensorflow_requires_gpu"
+    ] == expected
