@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
-from typing import cast
+from typing import NoReturn, cast
 from uuid import uuid4
 
 import pytest
@@ -348,6 +348,61 @@ def test_stop_is_idempotent_and_releases_lease_only_after_worker_exit(
         replacement = runtime.submit(request(), graph=ModelGraph())
         runtime.stop(replacement.id)
         wait(runtime, replacement.id)
+    finally:
+        runtime.shutdown()
+
+
+###############################################################################
+def test_failed_worker_reports_its_error_and_the_next_job_succeeds(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime = controller(tmp_path, monkeypatch, sleep_seconds=0.01)
+    healthy_start = runtime._start_process  # pyright: ignore[reportPrivateUsage]
+
+    def failing_start(job_dir: Path) -> subprocess.Popen[bytes]:
+        (job_dir / "status.json").write_text(
+            json.dumps({"state": "failed", "error": {"code": "bad_shape", "message": "no fit"}}),
+            encoding="utf-8",
+        )
+        return subprocess.Popen([sys.executable, "-c", "raise SystemExit(1)"])
+
+    try:
+        monkeypatch.setattr(runtime, "_start_process", failing_start)
+        failed = wait(runtime, runtime.submit(request(), graph=ModelGraph()).id)
+        assert failed.state.value == "failed"
+        assert failed.error is not None
+        assert failed.error.code == "bad_shape"
+
+        monkeypatch.setattr(runtime, "_start_process", healthy_start)
+        rerun = wait(runtime, runtime.submit(request(), graph=ModelGraph()).id)
+        assert rerun.state.value == "succeeded"
+        assert rerun.error is None
+    finally:
+        runtime.shutdown()
+
+
+###############################################################################
+def test_monitor_crash_fails_the_job_and_frees_the_device(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime = controller(tmp_path, monkeypatch, sleep_seconds=30)
+
+    def crash(*_args: object) -> NoReturn:
+        raise RuntimeError("status reader crashed")
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(runtime, "_apply_worker_status", crash)
+            job = wait(runtime, runtime.submit(request(), graph=ModelGraph()).id)
+            assert job.state.value == "failed"
+            assert job.error is not None
+            assert job.error.code == "job_monitor_failed"
+
+        replacement = runtime.submit(request(), graph=ModelGraph())
+        runtime.stop(replacement.id)
+        assert wait(runtime, replacement.id).state.value == "terminated"
     finally:
         runtime.shutdown()
 

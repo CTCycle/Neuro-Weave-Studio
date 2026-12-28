@@ -6,10 +6,11 @@ from __future__ import annotations
 import json
 from uuid import UUID
 
-from common.catalogs.loader import get_node_catalog
+from common.catalogs.loader import NodeCatalog, get_node_catalog
 from common.timestamps import utc_now
 from domain.enums import ValidationStatus
 from domain.graph import (
+    ModelGraph,
     ProjectCreate,
     ProjectDocument,
     ProjectDuplicateRequest,
@@ -70,16 +71,23 @@ class ProjectService:
                         current_revision=item.current_revision,
                         validation_status=item.validation_status,
                         input_count=len(input_nodes(graph, catalog)),
-                        output_count=sum(
-                            is_effective_output(output)
-                            for output in resolved_outputs(graph, catalog)
-                        ),
+                        output_count=self._output_count(graph, catalog),
                         node_count=len(graph.nodes),
                         edge_count=len(graph.edges),
                         has_generated_source=generated_sources.get(item.id, False),
                     )
                 )
         return ProjectListResponse(projects=summaries)
+
+    # -------------------------------------------------------------------------
+    @staticmethod
+    def _output_count(graph: ModelGraph, catalog: NodeCatalog) -> int:
+        try:
+            outputs = resolved_outputs(graph, catalog)
+        except ValueError:
+            # A saved draft may hold settings that do not define usable ports.
+            return 0
+        return sum(is_effective_output(output) for output in outputs)
 
     # -------------------------------------------------------------------------
     def get(self, project_id: UUID) -> ProjectDocument | None:

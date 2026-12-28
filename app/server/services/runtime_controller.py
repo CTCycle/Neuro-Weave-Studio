@@ -1387,6 +1387,27 @@ class RuntimeController:
 
     # -------------------------------------------------------------------------
     def _monitor_job(self, record: _JobRecord) -> None:
+        try:
+            self._supervise_job(record)
+        except Exception as exc:
+            # The device lease must never outlive its monitor.
+            LOGGER.exception("job monitor failed id=%s", record.job_id)
+            process = record.process
+            if process is not None and process.poll() is None:
+                with suppress(Exception):
+                    terminate_process_tree(process.pid, force=True)
+                with suppress(OSError):
+                    process.kill()
+            with self._lock:
+                record.state = JobState.FAILED
+                record.error = JobError(code="job_monitor_failed", message=str(exc))
+                record.finished_at = utc_now()
+                record.updated_at = utc_now()
+                self._leases.pop(record.device.lease_key, None)
+            self._remove_job_workspace(record.job_dir)
+
+    # -------------------------------------------------------------------------
+    def _supervise_job(self, record: _JobRecord) -> None:
         process = record.process
         if process is None:
             return
