@@ -535,6 +535,44 @@ def test_project_import_rejects_unknown_node_definitions(
 
 
 ###############################################################################
+@pytest.mark.parametrize("keras_enabled", [True, False], ids=["keras", "native"])
+def test_inspection_values_repeat_for_a_seed_and_change_with_it(
+    client: httpx2.Client, keras_enabled: bool
+) -> None:
+    payload = project_payload()
+    payload["keras_enabled"] = keras_enabled
+    project = client.post("/api/projects", json=payload).json()
+    worker = execution_worker(client) if keras_enabled else native_execution_worker(client)
+
+    def dense_values(seed: int) -> object:
+        submitted = client.post(
+            "/api/execution/jobs",
+            json={
+                "operation": {
+                    "type": "tensor_inspection",
+                    "project_id": project["id"],
+                    "project_revision": project["current_revision"],
+                    "seed": seed,
+                },
+                "worker": worker,
+            },
+        )
+        assert submitted.status_code == 202, submitted.text
+        job = wait_for_job(client, submitted.json()["id"])
+        assert job["state"] == "succeeded", job["error"]
+        path = f"/api/tensor-inspections/{job['result']['session_id']}"
+        node = client.get(f"{path}/nodes/dense").json()
+        view = client.post(f"{path}/view", json={"tensor_id": node["outputs"][0]["id"]})
+        assert view.status_code == 200, view.text
+        return view.json()["values"]
+
+    first = dense_values(7)
+
+    assert dense_values(7) == first
+    assert dense_values(8) != first
+
+
+###############################################################################
 def test_native_model_export_publishes_pt2_artifact(client: httpx2.Client) -> None:
     payload = project_payload()
     payload["keras_enabled"] = False

@@ -17,6 +17,7 @@ import numpy as np
 from common.catalogs.loader import get_node_catalog
 from domain.enums import ExecutionBackend
 from domain.graph import ModelGraph
+from domain.ports import materialized_outputs
 from domain.runtime import RuntimeApi
 from domain.tensor_inspection import (
     DataMode,
@@ -241,7 +242,7 @@ def persist_inspection(
             manifest = catalog.get(node.definition_id, node.definition_version)
             output_values = _trace_values(trace, node_id)
             output_descriptors: list[TensorDescriptor] = []
-            for port in manifest.outputs:
+            for port in materialized_outputs(manifest, node.parameters):
                 if port.id not in output_values:
                     continue
                 for item_index, value in enumerate(_port_items(output_values[port.id])):

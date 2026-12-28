@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 from collections.abc import Callable
@@ -13,6 +14,11 @@ from uuid import uuid4
 
 import numpy as np
 import pytest
+from test_native_backend_parity import (
+    _split_graph,
+    native_parity_backends,
+    require_backend,
+)
 
 from configurations.settings import Settings
 from domain.enums import ExecutionBackend
@@ -20,6 +26,7 @@ from domain.graph import ModelGraph
 from domain.runtime import RuntimeApi, WorkerConfiguration
 from domain.tensor_inspection import TensorInspectionSession, TensorInspectionViewRequest
 from models import tensor_inspection_runtime
+from models.native_runtime import build_native_model, forward_native_with_trace
 from models.tensor_inspection_runtime import persist_inspection
 from services import tensor_inspection_service
 from services.tensor_inspection_service import (
@@ -295,3 +302,41 @@ def test_cleanup_expires_old_sessions_and_limits_retained_sessions(tmp_path: Pat
     retained_session.write_text(json.dumps(payload), encoding="utf-8")
     service.cleanup()
     assert not (root / retained_id).exists()
+
+
+###############################################################################
+@pytest.mark.parametrize("backend", native_parity_backends())
+def test_native_inspection_records_every_port_of_every_node(
+    backend: ExecutionBackend, tmp_path: Path
+) -> None:
+    require_backend(backend)
+    graph = _split_graph()
+    values = np.array([[1, 2, 3, 4]], dtype=np.float32)
+    framework, convert = {
+        ExecutionBackend.PYTORCH: ("torch", "as_tensor"),
+        ExecutionBackend.TENSORFLOW: ("tensorflow", "convert_to_tensor"),
+        ExecutionBackend.JAX: ("jax.numpy", "asarray"),
+    }[backend]
+    model_input = getattr(importlib.import_module(framework), convert)(values)
+    handle = build_native_model(
+        graph, backend, checkpoint=lambda: None, zero_parameters=False, input_values=[model_input]
+    )
+    _outputs, trace = forward_native_with_trace(handle)
+    result = persist_inspection(
+        graph,
+        project_id=str(uuid4()),
+        project_revision=1,
+        backend=backend,
+        api=RuntimeApi.NATIVE,
+        worker=WorkerConfiguration(api=RuntimeApi.NATIVE, backend=backend, device_id="cpu"),
+        seed=7,
+        input_description="test",
+        trace=trace,
+        inputs=[values],
+        output_root=tmp_path,
+    )
+
+    nodes = inspection_service(tmp_path).get(str(result["session_id"])).nodes
+    assert all(item.inspectable for item in nodes)
+    split = next(item for item in nodes if item.node_id == "split")
+    assert [item.statistics.mean for item in split.outputs] == [1.5, 3.5]

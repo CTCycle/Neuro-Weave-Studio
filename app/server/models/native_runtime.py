@@ -209,7 +209,13 @@ def forward_native_with_trace(
         )
     intermediate_outputs = cast(dict[str, dict[str, Any]], result_tuple[1])
     raw_outputs: Any = result_tuple[0]
-    return _as_list(raw_outputs), intermediate_outputs
+    # Generated models nest each node's ports under "outputs"; callers expect the
+    # flat node -> port -> value mapping that the Keras probe also produces.
+    port_values = {
+        node_id: cast(dict[str, Any], record["outputs"])
+        for node_id, record in intermediate_outputs.items()
+    }
+    return _as_list(raw_outputs), port_values
 
 
 ###############################################################################
