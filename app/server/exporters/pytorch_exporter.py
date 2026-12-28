@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import Any, cast
 
+from common.catalogs.defaults import graph_with_default_parameters
 from common.catalogs.loader import NodeCatalog, get_node_catalog
 from common.catalogs.operation_emitter import emit_operation_source
 from domain.compilation import CanonicalModelIR
@@ -13,12 +14,14 @@ from domain.compilation_catalog import (
     get_compilation_catalog,
 )
 from domain.compilation_plan import CompilationObject
+from domain.convolution import transposed_crop
 from domain.graph import ModelGraph
 from domain.metric_formula import MetricFormulaError, emit_metric_formula, parse_metric_formula
 from domain.ports import materialized_outputs
 from domain.tensor import TensorSpec
 from exporters.base import SourceExporter
 from exporters.node_emitters import NodeEmitterContext, registry_for_backend
+from exporters.node_emitters.pytorch import activation_function
 from validation.compile_configuration import pytorch_compilation_option
 from validation.output_resolution import resolved_outputs, selected_output_value
 from validation.safe_expression import normalize_index_expression, validate_safe_expression
@@ -131,28 +134,11 @@ class PyTorchSourceExporter(SourceExporter):
     # -------------------------------------------------------------------------
     @staticmethod
     def _normalization_axes(value: object, rank: int) -> list[int]:
-        if not isinstance(value, list) or not value:
-            raise ValueError("PyTorch LayerNorm expects a non-empty axis list")
-        values = cast(list[Any], value)
-        axes = [PyTorchSourceExporter._axis(item, rank) for item in values]
+        values = cast(list[Any], value) if isinstance(value, list) else [value]
+        axes = sorted({PyTorchSourceExporter._axis(item, rank) for item in values})
         if axes != list(range(rank - len(axes), rank)):
             raise ValueError("PyTorch LayerNorm requires normalized axes at the end of the tensor")
         return axes
-
-    # -------------------------------------------------------------------------
-    @staticmethod
-    def _activation(value: str) -> str:
-        try:
-            return {
-                "linear": "lambda value: value",
-                "relu": "torch.relu",
-                "sigmoid": "torch.sigmoid",
-                "tanh": "torch.tanh",
-                "gelu": "torch.nn.functional.gelu",
-                "softmax": "lambda value: torch.softmax(value, dim=-1)",
-            }[value]
-        except KeyError as exc:
-            raise ValueError(f"No PyTorch activation adapter registered for {value}") from exc
 
     # -------------------------------------------------------------------------
     @staticmethod
@@ -173,6 +159,30 @@ class PyTorchSourceExporter(SourceExporter):
         raise ValueError(f"PyTorch channel-last normalization does not support rank {rank}")
 
     # -------------------------------------------------------------------------
+    @classmethod
+    def _transposed_values(
+        cls, parameters: dict[str, Any], dimensions: int
+    ) -> list[dict[str, Any]]:
+        kernel_size = cls._spatial_values(parameters, "kernel_size", dimensions, [3] * dimensions)
+        strides = cls._spatial_values(parameters, "strides", dimensions, [1] * dimensions)
+        dilation = cls._spatial_values(parameters, "dilation_rate", dimensions, [1] * dimensions)
+        output_padding = (
+            (None,) * dimensions
+            if parameters.get("output_padding") is None
+            else cls._spatial_nonnegative(parameters, "output_padding", dimensions, [])
+        )
+        return [
+            {
+                "kernel": kernel_size[index],
+                "stride": strides[index],
+                "dilation": dilation[index],
+                "padding": str(parameters.get("padding", "valid")),
+                "output_padding": output_padding[index],
+            }
+            for index in range(dimensions)
+        ]
+
+    # -------------------------------------------------------------------------
     def generate(
         self,
         graph: ModelGraph,
@@ -183,6 +193,7 @@ class PyTorchSourceExporter(SourceExporter):
     ) -> str:
         catalog = catalog or get_node_catalog()
         compilation_catalog = compilation_catalog or get_compilation_catalog()
+        graph = graph_with_default_parameters(graph, catalog)
         nodes = {node.id: node for node in graph.nodes}
         summaries = self._summary_map(ir)
         native = graph.model_configuration.native.pytorch
@@ -303,10 +314,9 @@ class PyTorchSourceExporter(SourceExporter):
             "    return F.pad(value, padding, value=fill_value)",
             "",
             "",
-            "def _crop_transposed_same(value: Tensor, input_shape: torch.Size, stride: tuple[int, ...], output_padding: tuple[int, ...]) -> Tensor:",
-            "    slices = [slice(None)] * (len(stride) + 2)",
-            "    for index, multiplier in enumerate(stride):",
-            "        slices[index + 2] = slice(0, input_shape[index + 2] * multiplier + output_padding[index])",
+            "def _crop_spatial(value: Tensor, crops: tuple[tuple[int, int], ...]) -> Tensor:",
+            "    slices = [slice(None), slice(None)]",
+            "    slices += [slice(left, value.shape[index] - right) for index, (left, right) in enumerate(crops, start=2)]",
             "    return value[tuple(slices)]",
             "",
             "",
@@ -315,10 +325,13 @@ class PyTorchSourceExporter(SourceExporter):
             "    channels_last = data_format == 'channels_last'",
             "    if channels_last:",
             "        value = value.permute((0, dimensions + 1, *range(1, dimensions + 1))).contiguous()",
+            "    operation = getattr(F, f'{mode}_pool{dimensions}d')",
+            "    valid = torch.ones_like(value[:1, :1]) if padding == 'same' and mode == 'avg' else None",
             "    if padding == 'same':",
             "        value = _same_pad_nd(value, pool_size, strides, float('-inf') if mode == 'max' else 0.0)",
-            "    operation = getattr(F, f'{mode}_pool{dimensions}d')",
             "    current = operation(value, kernel_size=pool_size, stride=strides, padding=0)",
+            "    if valid is not None:",
+            "        current = current / operation(_same_pad_nd(valid, pool_size, strides), kernel_size=pool_size, stride=strides, padding=0)",
             "    if channels_last:",
             "        current = current.permute((0, *range(2, dimensions + 2), 1)).contiguous()",
             "    return current",
@@ -363,6 +376,7 @@ class PyTorchSourceExporter(SourceExporter):
             "",
             "",
             "def _set_lstm_forget_bias(layer: nn.LSTM) -> None:",
+            "    if not layer.bias: return",
             "    with torch.no_grad():",
             "        hidden_size = layer.hidden_size",
             "        layer.bias_ih_l0[hidden_size:2 * hidden_size].fill_(1.0)",
@@ -691,13 +705,9 @@ class PyTorchSourceExporter(SourceExporter):
                 dilation = self._spatial_values(
                     params, "dilation_rate", dimensions, [1] * dimensions
                 )
-                output_padding_value = params.get("output_padding")
-                output_padding = (
-                    (0,) * dimensions
-                    if output_padding_value is None
-                    else self._spatial_nonnegative(
-                        params, "output_padding", dimensions, [0] * dimensions
-                    )
+                output_padding = tuple(
+                    max(0, -transposed_crop(**values)[1])
+                    for values in self._transposed_values(params, dimensions)
                 )
                 filters = int(params.get("filters", 32))
                 lines.append(
@@ -962,7 +972,7 @@ class PyTorchSourceExporter(SourceExporter):
                     )
                     for norm_name in norm_names:
                         lines.append(
-                            f"        self.{prefix}_{norm_name} = nn.LayerNorm({query_dimension!r})"
+                            f"        self.{prefix}_{norm_name} = nn.LayerNorm({query_dimension!r}, eps=0.001)"
                         )
             elif definition == "transformer.feed_forward":
                 if source_spec is None or source_spec.rank != 3:
@@ -1142,7 +1152,7 @@ class PyTorchSourceExporter(SourceExporter):
                     lines.append(f"        {name} = self.{name}({source})")
                 activation = params.get("activation", "linear")
                 if definition == "layer.dense" and activation != "linear":
-                    lines.append(f"        {name} = ({self._activation(str(activation))})({name})")
+                    lines.append(f"        {name} = {activation_function(str(activation))}({name})")
                 variables[item.node_id] = name
             elif definition == "layer.prelu":
                 alpha = f"self.{name}_alpha.reshape(self.{name}_alpha_broadcast)"
@@ -1232,7 +1242,7 @@ class PyTorchSourceExporter(SourceExporter):
                     lines.append(f"        {name} = {name}.permute(0, 2, 1).contiguous()")
                 activation = params.get("activation", "linear")
                 if activation != "linear":
-                    lines.append(f"        {name} = ({self._activation(str(activation))})({name})")
+                    lines.append(f"        {name} = {activation_function(str(activation))}({name})")
                 variables[item.node_id] = name
             elif definition == "conv.conv2d":
                 data_format = str(params.get("data_format", "channels_last"))
@@ -1255,7 +1265,7 @@ class PyTorchSourceExporter(SourceExporter):
                     lines.append(f"        {name} = {name}.permute(0, 2, 3, 1).contiguous()")
                 activation = params.get("activation", "linear")
                 if activation != "linear":
-                    lines.append(f"        {name} = ({self._activation(str(activation))})({name})")
+                    lines.append(f"        {name} = {activation_function(str(activation))}({name})")
                 variables[item.node_id] = name
             elif definition in {"conv.conv3d", "conv.depthwise", "conv.separable"}:
                 dimensions = 3 if definition == "conv.conv3d" else int(params.get("dimensions", 2))
@@ -1290,19 +1300,16 @@ class PyTorchSourceExporter(SourceExporter):
                     )
                 activation = params.get("activation", "linear")
                 if activation != "linear":
-                    lines.append(f"        {name} = ({self._activation(str(activation))})({name})")
+                    lines.append(f"        {name} = {activation_function(str(activation))}({name})")
                 variables[item.node_id] = name
             elif definition == "conv.transposed":
                 dimensions = int(params.get("dimensions", 2))
                 data_format = str(params.get("data_format", "channels_last"))
-                strides = self._spatial_values(params, "strides", dimensions, [1] * dimensions)
-                padding = str(params.get("padding", "valid"))
-                output_padding_value = params.get("output_padding")
-                output_padding = (
-                    (0,) * dimensions
-                    if output_padding_value is None
-                    else self._spatial_nonnegative(
-                        params, "output_padding", dimensions, [0] * dimensions
+                crops = tuple(
+                    (left, max(0, right))
+                    for left, right in (
+                        transposed_crop(**values)
+                        for values in self._transposed_values(params, dimensions)
                     )
                 )
                 conv_input = f"{name}_input"
@@ -1312,17 +1319,15 @@ class PyTorchSourceExporter(SourceExporter):
                         f"        {conv_input} = {conv_input}.permute((0, {dimensions + 1}, *range(1, {dimensions + 1}))).contiguous()"
                     )
                 lines.append(f"        {name} = self.{name}({conv_input})")
-                if padding == "same":
-                    lines.append(
-                        f"        {name} = _crop_transposed_same({name}, {conv_input}.shape, {strides!r}, {output_padding!r})"
-                    )
+                if any(value for crop in crops for value in crop):
+                    lines.append(f"        {name} = _crop_spatial({name}, {crops!r})")
                 if data_format == "channels_last":
                     lines.append(
                         f"        {name} = {name}.permute((0, *range(2, {dimensions + 2}), 1)).contiguous()"
                     )
                 activation = params.get("activation", "linear")
                 if activation != "linear":
-                    lines.append(f"        {name} = ({self._activation(str(activation))})({name})")
+                    lines.append(f"        {name} = {activation_function(str(activation))}({name})")
                 variables[item.node_id] = name
             elif definition in {
                 "conv.max_pool1d",
@@ -1398,7 +1403,7 @@ class PyTorchSourceExporter(SourceExporter):
                 variables[item.node_id] = name
             elif definition == "layer.activation":
                 lines.append(
-                    f"        {name} = ({self._activation(str(params.get('activation', 'relu')))})({source})"
+                    f"        {name} = ({activation_function(str(params.get('activation', 'relu')))})({source})"
                 )
                 variables[item.node_id] = name
             elif definition == "recurrent.simple_rnn":
@@ -1416,22 +1421,24 @@ class PyTorchSourceExporter(SourceExporter):
                 lines.append(f"        {sequence_name}, _ = self.{name}({source})")
                 units = int(params.get("units", 64))
                 merge_mode = str(params.get("merge_mode", "concat"))
-                if merge_mode != "concat":
-                    forward_name = f"{name}_forward"
-                    backward_name = f"{name}_backward"
-                    lines.append(f"        {forward_name} = {sequence_name}[..., :{units}]")
-                    lines.append(f"        {backward_name} = {sequence_name}[..., {units}:]")
-                    if merge_mode == "sum":
-                        lines.append(f"        {sequence_name} = {forward_name} + {backward_name}")
-                    elif merge_mode == "mul":
-                        lines.append(f"        {sequence_name} = {forward_name} * {backward_name}")
-                    elif merge_mode == "ave":
-                        lines.append(
-                            f"        {sequence_name} = ({forward_name} + {backward_name}) / 2.0"
-                        )
-                if not params.get("return_sequences", False):
-                    lines.append(f"        {sequence_name} = {sequence_name}[:, -1, :]")
-                lines.append(f"        {name} = {sequence_name}")
+                forward_name = f"{name}_forward"
+                backward_name = f"{name}_backward"
+                forward_steps, backward_steps = (
+                    (":", ":") if params.get("return_sequences", False) else ("-1", "0")
+                )
+                lines.append(
+                    f"        {forward_name} = {sequence_name}[:, {forward_steps}, :{units}]"
+                )
+                lines.append(
+                    f"        {backward_name} = {sequence_name}[:, {backward_steps}, {units}:]"
+                )
+                merged = {
+                    "concat": f"torch.cat([{forward_name}, {backward_name}], dim=-1)",
+                    "sum": f"{forward_name} + {backward_name}",
+                    "mul": f"{forward_name} * {backward_name}",
+                    "ave": f"({forward_name} + {backward_name}) / 2.0",
+                }[merge_mode]
+                lines.append(f"        {name} = {merged}")
             elif definition == "recurrent.stack":
                 lines.append(f"        {name}, _ = self.{name}({source})")
                 if not params.get("return_sequences", False):
@@ -1470,7 +1477,7 @@ class PyTorchSourceExporter(SourceExporter):
                         lines.append(
                             f"        {ffn_input} = self.{prefix}_{norm_name}({attention_residual})"
                         )
-                        current_cross = attention_residual
+                        current_cross = attention_residual if pre_norm else ffn_input
                     else:
                         self_input = f"{prefix}_self_input"
                         if pre_norm:
@@ -1526,7 +1533,7 @@ class PyTorchSourceExporter(SourceExporter):
                     )
                     if activation != "linear":
                         lines.append(
-                            f"        {prefix}_feed_forward = ({self._activation(activation)})({prefix}_feed_forward)"
+                            f"        {prefix}_feed_forward = {activation_function(activation)}({prefix}_feed_forward)"
                         )
                     lines.append(
                         f"        {prefix}_feed_forward = self.{prefix}_project({prefix}_feed_forward)"
@@ -1573,7 +1580,7 @@ class PyTorchSourceExporter(SourceExporter):
                 activation = str(params.get("activation", "gelu"))
                 lines.append(f"        {name} = self.{name}_expand({source})")
                 if activation != "linear":
-                    lines.append(f"        {name} = ({self._activation(activation)})({name})")
+                    lines.append(f"        {name} = {activation_function(activation)}({name})")
                 lines.append(f"        {name} = self.{name}_project({name})")
             elif definition in {"recurrent.lstm", "recurrent.gru"}:
                 lines.append(f"        {name}, _ = self.{name}({source})")

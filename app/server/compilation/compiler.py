@@ -77,6 +77,8 @@ def compile_to_ir(
         ),
         output_bindings=resolved_output_bindings,
         shape_summaries=(
-            shape_summaries if shape_summaries is not None else infer_shapes(graph, catalog)
+            shape_summaries
+            if shape_summaries is not None
+            else infer_shapes(graph, catalog, execution_backend, keras_enabled)
         ),
     )

@@ -11,6 +11,32 @@ from .contracts import (
     safe_index_expression,
 )
 
+_ACTIVATIONS = {
+    "linear": "lambda value: value",
+    "relu": "torch.relu",
+    "sigmoid": "torch.sigmoid",
+    "tanh": "torch.tanh",
+    "gelu": "torch.nn.functional.gelu",
+    "softmax": "lambda value: torch.softmax(value, dim=-1)",
+    "softplus": "torch.nn.functional.softplus",
+    "softsign": "torch.nn.functional.softsign",
+    "elu": "torch.nn.functional.elu",
+    "selu": "torch.nn.functional.selu",
+    "silu": "torch.nn.functional.silu",
+    "swish": "torch.nn.functional.silu",
+    "mish": "torch.nn.functional.mish",
+    "hard_sigmoid": "torch.nn.functional.hardsigmoid",
+    "exponential": "torch.exp",
+}
+
+
+###############################################################################
+def activation_function(activation: str) -> str:
+    try:
+        return f"({_ACTIVATIONS[activation]})"
+    except KeyError as exc:
+        raise ValueError(f"No PyTorch activation adapter registered for {activation}") from exc
+
 
 ###############################################################################
 def _simple(context: NodeEmitterContext) -> EmissionResult:
@@ -87,17 +113,7 @@ def _detection(context: NodeEmitterContext) -> EmissionResult:
 def _activation(context: NodeEmitterContext) -> EmissionResult:
     source = next(iter(context.input_expressions_by_target_port.values()))
     activation = str(context.normalized_parameters.get("activation", "relu"))
-    function = {
-        "linear": "lambda value: value",
-        "relu": "torch.relu",
-        "sigmoid": "torch.sigmoid",
-        "tanh": "torch.tanh",
-        "gelu": "torch.nn.functional.gelu",
-        "softmax": "lambda value: torch.softmax(value, dim=-1)",
-    }.get(activation)
-    if function is None:
-        raise ValueError(f"No PyTorch activation adapter registered for {activation}")
-    expression = f"({function})({source})"
+    expression = f"{activation_function(activation)}({source})"
     dtype = context.normalized_parameters.get("dtype")
     if dtype is not None:
         expression = f"({expression}).to(dtype=getattr(torch, {dtype!r}))"
@@ -117,6 +133,8 @@ def _dropout(context: NodeEmitterContext) -> EmissionResult:
 ###############################################################################
 def _flatten(context: NodeEmitterContext) -> EmissionResult:
     source = next(iter(context.input_expressions_by_target_port.values()))
+    if context.normalized_parameters.get("data_format") == "channels_first":
+        source = f"{source}.movedim(1, -1)"
     expression = f"self.{context.canonical_ir_node.variable_name}({source})"
     dtype = context.normalized_parameters.get("dtype")
     if dtype is not None:
@@ -148,16 +166,7 @@ def _conv1d(context: NodeEmitterContext) -> EmissionResult:
     activation = str(parameters.get("activation", "linear"))
     expression = name
     if activation != "linear":
-        function = {
-            "relu": "torch.relu",
-            "gelu": "torch.nn.functional.gelu",
-            "sigmoid": "torch.sigmoid",
-            "tanh": "torch.tanh",
-            "softmax": "lambda value: torch.softmax(value, dim=-1)",
-        }.get(activation)
-        if function is None:
-            raise ValueError(f"No PyTorch activation adapter registered for {activation}")
-        expression = f"({function})({name})"
+        expression = f"{activation_function(activation)}({name})"
     if parameters.get("dtype") is not None:
         expression = f"({expression}).to(dtype=getattr(torch, {parameters['dtype']!r}))"
     return EmissionResult(
@@ -190,16 +199,7 @@ def _conv2d(context: NodeEmitterContext) -> EmissionResult:
     activation = str(parameters.get("activation", "linear"))
     expression = name
     if activation != "linear":
-        function = {
-            "relu": "torch.relu",
-            "gelu": "torch.nn.functional.gelu",
-            "sigmoid": "torch.sigmoid",
-            "tanh": "torch.tanh",
-            "softmax": "lambda value: torch.softmax(value, dim=-1)",
-        }.get(activation)
-        if function is None:
-            raise ValueError(f"No PyTorch activation adapter registered for {activation}")
-        expression = f"({function})({name})"
+        expression = f"{activation_function(activation)}({name})"
     if parameters.get("dtype") is not None:
         expression = f"({expression}).to(dtype=getattr(torch, {parameters['dtype']!r}))"
     return EmissionResult(
@@ -233,16 +233,7 @@ def _conv3d(context: NodeEmitterContext) -> EmissionResult:
     activation = str(parameters.get("activation", "linear"))
     expression = name
     if activation != "linear":
-        function = {
-            "relu": "torch.relu",
-            "gelu": "torch.nn.functional.gelu",
-            "sigmoid": "torch.sigmoid",
-            "tanh": "torch.tanh",
-            "softmax": "lambda value: torch.softmax(value, dim=-1)",
-        }.get(activation)
-        if function is None:
-            raise ValueError(f"No PyTorch activation adapter registered for {activation}")
-        expression = f"({function})({name})"
+        expression = f"{activation_function(activation)}({name})"
     if parameters.get("dtype") is not None:
         expression = f"({expression}).to(dtype=getattr(torch, {parameters['dtype']!r}))"
     return EmissionResult(
@@ -259,16 +250,7 @@ def _dense(context: NodeEmitterContext) -> EmissionResult:
     expression = f"self.{name}({source})"
     activation = str(parameters.get("activation", "linear"))
     if activation != "linear":
-        function = {
-            "relu": "torch.relu",
-            "gelu": "torch.nn.functional.gelu",
-            "sigmoid": "torch.sigmoid",
-            "tanh": "torch.tanh",
-            "softmax": "lambda value: torch.softmax(value, dim=-1)",
-        }.get(activation)
-        if function is None:
-            raise ValueError(f"No PyTorch activation adapter registered for {activation}")
-        expression = f"({function})({expression})"
+        expression = f"{activation_function(activation)}({expression})"
     if parameters.get("dtype") is not None:
         expression = f"({expression}).to(dtype=getattr(torch, {parameters['dtype']!r}))"
     return EmissionResult(output_expressions={context.materialized_output_ports[0].id: expression})

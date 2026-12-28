@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import Any, cast
 
+from common.catalogs.defaults import graph_with_default_parameters
 from common.catalogs.loader import NodeCatalog, get_node_catalog
 from common.catalogs.operation_emitter import emit_operation_source
 from domain.compilation import CanonicalModelIR
@@ -14,11 +15,13 @@ from domain.compilation_catalog import (
     get_compilation_catalog,
 )
 from domain.compilation_plan import CompilationObject
+from domain.convolution import transposed_padding
 from domain.graph import ModelGraph
 from domain.ports import materialized_outputs
 from domain.tensor import TensorSpec
 from exporters.base import SourceExporter
 from exporters.node_emitters import NodeEmitterContext, registry_for_backend
+from exporters.node_emitters.jax import activation_function
 from validation.output_resolution import resolved_outputs, selected_output_value
 from validation.parameter_values import condition_matches
 from validation.safe_expression import normalize_index_expression, validate_safe_expression
@@ -47,21 +50,6 @@ class NativeJaxSourceExporter(SourceExporter):
             return None
         value = shape[index]
         return value if isinstance(value, int) else None
-
-    # -------------------------------------------------------------------------
-    @staticmethod
-    def _activation(value: str) -> str:
-        try:
-            return {
-                "linear": "lambda value: value",
-                "relu": "nn.relu",
-                "sigmoid": "nn.sigmoid",
-                "tanh": "nn.tanh",
-                "gelu": "nn.gelu",
-                "softmax": "(lambda value: nn.softmax(value, axis=-1))",
-            }[value]
-        except KeyError as exc:
-            raise ValueError(f"No native JAX activation adapter registered for {value}") from exc
 
     # -------------------------------------------------------------------------
     @staticmethod
@@ -427,6 +415,30 @@ class NativeJaxSourceExporter(SourceExporter):
         return tuple(pairs)
 
     # -------------------------------------------------------------------------
+    @classmethod
+    def _transposed_values(
+        cls, parameters: dict[str, Any], dimensions: int
+    ) -> list[dict[str, Any]]:
+        kernel_size = cls._spatial_values(parameters, "kernel_size", dimensions, [3] * dimensions)
+        strides = cls._spatial_values(parameters, "strides", dimensions, [1] * dimensions)
+        dilation = cls._spatial_values(parameters, "dilation_rate", dimensions, [1] * dimensions)
+        output_padding = (
+            (None,) * dimensions
+            if parameters.get("output_padding") is None
+            else cls._spatial_nonnegative(parameters, "output_padding", dimensions, [])
+        )
+        return [
+            {
+                "kernel": kernel_size[index],
+                "stride": strides[index],
+                "dilation": dilation[index],
+                "padding": str(parameters.get("padding", "valid")),
+                "output_padding": output_padding[index],
+            }
+            for index in range(dimensions)
+        ]
+
+    # -------------------------------------------------------------------------
     def generate(
         self,
         graph: ModelGraph,
@@ -437,6 +449,7 @@ class NativeJaxSourceExporter(SourceExporter):
     ) -> str:
         catalog = catalog or get_node_catalog()
         compilation_catalog = compilation_catalog or get_compilation_catalog()
+        graph = graph_with_default_parameters(graph, catalog)
         nodes = {node.id: node for node in graph.nodes}
         requires_int64_output = any(
             (
@@ -463,7 +476,7 @@ class NativeJaxSourceExporter(SourceExporter):
             "    channels_first = data_format == 'channels_first'",
             "    if channels_first:",
             "        value = jnp.transpose(value, (0, *range(2, dimensions + 2), 1))",
-            "    operation = nn.max_pool if mode == 'max' else nn.avg_pool",
+            "    operation = nn.max_pool if mode == 'max' else functools.partial(nn.avg_pool, count_include_pad=False)",
             "    current = operation(value, window_shape=pool_size, strides=strides, padding=padding.upper())",
             "    if channels_first:",
             "        current = jnp.transpose(current, (0, dimensions + 1, *range(1, dimensions + 1)))",
@@ -635,10 +648,10 @@ class NativeJaxSourceExporter(SourceExporter):
                 )
                 activation = str(params.get("activation", "linear"))
                 if activation != "linear":
-                    lines.append(f"        {name} = {self._activation(activation)}({name})")
+                    lines.append(f"        {name} = {activation_function(activation)}({name})")
             elif definition == "layer.activation":
                 lines.append(
-                    f"        {name} = {self._activation(str(params.get('activation', 'relu')))}({source})"
+                    f"        {name} = {activation_function(str(params.get('activation', 'relu')))}({source})"
                 )
             elif definition == "layer.dropout":
                 lines.append(
@@ -744,18 +757,19 @@ class NativeJaxSourceExporter(SourceExporter):
                     f"        {name} = nn.Embed(num_embeddings={int(params.get('vocabulary_size', 10000))}, features={int(params.get('embedding_dim', 128))}, name={name!r})({source}.astype(jnp.int32))"
                 )
             elif definition == "layer.batch_norm":
-                axis = params.get("axis", -1)
-                if axis not in {-1, 0}:
-                    raise ValueError("Native JAX BatchNorm supports the trailing axis only")
+                axis = int(params.get("axis", -1))
                 lines.append(
                     f"        {name} = nn.BatchNorm(use_running_average=True, use_scale={bool(params.get('scale', True))!r}, use_bias={bool(params.get('center', True))!r}, momentum={float(params.get('momentum', 0.99))!r}, epsilon={float(params.get('epsilon', 0.001))!r}, axis={axis!r}, name={name!r})({source})"
                 )
             elif definition == "layer.layer_norm":
-                axes = params.get("axis", [-1])
-                if not isinstance(axes, list) or axes != [-1]:
-                    raise ValueError("Native JAX LayerNorm supports the trailing axis only")
+                axis_value = params.get("axis", [-1])
+                axes = (
+                    tuple(int(axis) for axis in cast(list[Any], axis_value))
+                    if isinstance(axis_value, list)
+                    else int(axis_value)
+                )
                 lines.append(
-                    f"        {name} = nn.LayerNorm(use_scale={bool(params.get('scale', True))!r}, use_bias={bool(params.get('center', True))!r}, epsilon={float(params.get('epsilon', 0.001))!r}, name={name!r})({source})"
+                    f"        {name} = nn.LayerNorm(use_scale={bool(params.get('scale', True))!r}, use_bias={bool(params.get('center', True))!r}, epsilon={float(params.get('epsilon', 0.001))!r}, reduction_axes={axes!r}, feature_axes={axes!r}, name={name!r})({source})"
                 )
             elif definition == "conv.conv1d":
                 data_format = str(params.get("data_format", "channels_last"))
@@ -780,7 +794,7 @@ class NativeJaxSourceExporter(SourceExporter):
                     lines.append(f"        {name} = {name}.transpose(0, 2, 1)")
                 activation = str(params.get("activation", "linear"))
                 if activation != "linear":
-                    lines.append(f"        {name} = {self._activation(activation)}({name})")
+                    lines.append(f"        {name} = {activation_function(activation)}({name})")
             elif definition == "conv.conv2d":
                 data_format = str(params.get("data_format", "channels_last"))
                 if data_format == "channels_first":
@@ -800,7 +814,7 @@ class NativeJaxSourceExporter(SourceExporter):
                     lines.append(f"        {name} = {name}.transpose(0, 3, 1, 2)")
                 activation = str(params.get("activation", "linear"))
                 if activation != "linear":
-                    lines.append(f"        {name} = {self._activation(activation)}({name})")
+                    lines.append(f"        {name} = {activation_function(activation)}({name})")
             elif definition in {"conv.conv3d", "conv.depthwise", "conv.separable"}:
                 dimensions = 3 if definition == "conv.conv3d" else int(params.get("dimensions", 2))
                 if source_spec is None or source_spec.rank != dimensions + 2:
@@ -853,7 +867,7 @@ class NativeJaxSourceExporter(SourceExporter):
                     )
                 activation = str(params.get("activation", "linear"))
                 if activation != "linear":
-                    lines.append(f"        {name} = {self._activation(activation)}({name})")
+                    lines.append(f"        {name} = {activation_function(activation)}({name})")
             elif definition == "conv.transposed":
                 dimensions = int(params.get("dimensions", 2))
                 if source_spec is None or source_spec.rank != dimensions + 2:
@@ -867,30 +881,21 @@ class NativeJaxSourceExporter(SourceExporter):
                     )
                 else:
                     lines.append(f"        {name}_input = {source}")
-                kernel_size = self._spatial_values(
-                    params, "kernel_size", dimensions, [3] * dimensions
-                )
-                strides = self._spatial_values(params, "strides", dimensions, [1] * dimensions)
-                dilation = self._spatial_values(
-                    params, "dilation_rate", dimensions, [1] * dimensions
-                )
-                output_padding = self._spatial_nonnegative(
-                    params, "output_padding", dimensions, [0] * dimensions
-                )
-                padding = str(params.get("padding", "valid")).upper()
+                spatial = self._transposed_values(params, dimensions)
+                kernel_size = tuple(values["kernel"] for values in spatial)
+                strides = tuple(values["stride"] for values in spatial)
+                dilation = tuple(values["dilation"] for values in spatial)
+                padding = tuple(transposed_padding(**values) for values in spatial)
                 lines.append(
-                    f"        {name} = nn.ConvTranspose(features={int(params.get('filters', 32))}, kernel_size={kernel_size!r}, strides={strides!r}, padding={padding!r}, kernel_dilation={dilation!r}, use_bias={bool(params.get('use_bias', True))!r}, name={name!r})({name}_input)"
+                    f"        {name} = nn.ConvTranspose(features={int(params.get('filters', 32))}, kernel_size={kernel_size!r}, strides={strides!r}, padding={padding!r}, kernel_dilation={dilation!r}, use_bias={bool(params.get('use_bias', True))!r}, transpose_kernel=True, name={name!r})({name}_input)"
                 )
-                if any(output_padding):
-                    pad_width = [(0, 0), *[(0, value) for value in output_padding], (0, 0)]
-                    lines.append(f"        {name} = jnp.pad({name}, {pad_width!r})")
                 if data_format == "channels_first":
                     lines.append(
                         f"        {name} = {name}.transpose(0, {dimensions + 1}, *range(1, {dimensions + 1}))"
                     )
                 activation = str(params.get("activation", "linear"))
                 if activation != "linear":
-                    lines.append(f"        {name} = {self._activation(activation)}({name})")
+                    lines.append(f"        {name} = {activation_function(activation)}({name})")
             elif definition in {
                 "conv.max_pool1d",
                 "conv.max_pool2d",
@@ -1020,18 +1025,16 @@ class NativeJaxSourceExporter(SourceExporter):
                     lines.append(
                         f"        {name}_backward = nn.RNN(nn.{cell_class}(features={units}), return_carry=False, reverse=True, keep_order=True, name={name + '_backward'!r})({source})"
                     )
-                    if merge_mode == "sum":
-                        lines.append(f"        {name} = {name}_forward + {name}_backward")
-                    elif merge_mode == "mul":
-                        lines.append(f"        {name} = {name}_forward * {name}_backward")
-                    elif merge_mode == "ave":
-                        lines.append(f"        {name} = ({name}_forward + {name}_backward) / 2.0")
-                    else:
-                        lines.append(
-                            f"        {name} = jnp.concatenate([{name}_forward, {name}_backward], axis=-1)"
-                        )
                     if not bool(params.get("return_sequences", False)):
-                        lines.append(f"        {name} = {name}[:, -1, :]")
+                        lines.append(f"        {name}_forward = {name}_forward[:, -1, :]")
+                        lines.append(f"        {name}_backward = {name}_backward[:, 0, :]")
+                    merged = {
+                        "concat": f"jnp.concatenate([{name}_forward, {name}_backward], axis=-1)",
+                        "sum": f"{name}_forward + {name}_backward",
+                        "mul": f"{name}_forward * {name}_backward",
+                        "ave": f"({name}_forward + {name}_backward) / 2.0",
+                    }[merge_mode]
+                    lines.append(f"        {name} = {merged}")
                 else:
                     if str(params.get("merge_mode", "concat")) != "concat":
                         raise ValueError("Recurrent stack merge_mode must remain concat")
@@ -1138,7 +1141,7 @@ class NativeJaxSourceExporter(SourceExporter):
                     f"        {name} = nn.Dense(features={hidden_dimension}, name={name + '_expand'!r})({source})"
                 )
                 if activation != "linear":
-                    lines.append(f"        {name} = {self._activation(activation)}({name})")
+                    lines.append(f"        {name} = {activation_function(activation)}({name})")
                 lines.append(
                     f"        {name} = nn.Dense(features={input_dimension}, name={name + '_project'!r})({name})"
                 )
@@ -1217,7 +1220,7 @@ class NativeJaxSourceExporter(SourceExporter):
                         lines.append(
                             f"        {ffn_input} = nn.LayerNorm(epsilon=0.001, name={prefix + '_' + norm_name!r})({attention_residual})"
                         )
-                        current_cross = attention_residual
+                        current_cross = attention_residual if pre_norm else ffn_input
                     else:
                         self_input = f"{prefix}_self_input"
                         if pre_norm:
@@ -1297,7 +1300,7 @@ class NativeJaxSourceExporter(SourceExporter):
                     )
                     if activation != "linear":
                         lines.append(
-                            f"        {prefix}_feed_forward = {self._activation(activation)}({prefix}_feed_forward)"
+                            f"        {prefix}_feed_forward = {activation_function(activation)}({prefix}_feed_forward)"
                         )
                     lines.append(
                         f"        {prefix}_feed_forward = nn.Dense(features={query_dimension}, name={prefix + '_project'!r})({prefix}_feed_forward)"

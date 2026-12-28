@@ -7,8 +7,10 @@ import ast
 from math import ceil, floor, isfinite, prod
 from typing import Any, cast
 
+from common.catalogs.defaults import graph_with_default_parameters
 from common.catalogs.loader import NodeCatalog
-from domain.enums import DataType
+from domain.convolution import transposed_output_size
+from domain.enums import DataType, ExecutionBackend
 from domain.graph import ModelGraph, ShapeSummary
 from domain.ports import materialized_outputs
 from domain.tensor import Dimension, TensorSpec
@@ -131,16 +133,10 @@ def _convolution_size(
     stride: int,
     dilation: int,
     padding: str,
-    transposed: bool,
-    output_padding: int = 0,
 ) -> int | None:
     if not isinstance(size, int):
         return None
     effective_kernel = dilation * (kernel - 1) + 1
-    if transposed:
-        if padding == "same":
-            return size * stride + output_padding
-        return (size - 1) * stride + effective_kernel + output_padding
     if padding == "same":
         return ceil(size / stride)
     result = floor((size - effective_kernel) / stride) + 1
@@ -170,6 +166,54 @@ def _normalize_axis(axis: int, rank: int, *, allow_endpoint: bool = False) -> in
     if normalized < 0 or normalized > upper_bound:
         raise ShapeInferenceError(f"Axis {axis} is outside rank {rank}")
     return normalized
+
+
+###############################################################################
+def _normalization_axes(
+    definition_id: str,
+    parameters: dict[str, Any],
+    rank: int,
+    execution_backend: ExecutionBackend | None,
+    keras_enabled: bool,
+) -> list[int]:
+    raw = parameters.get("axis", -1)
+    values = cast(list[Any], raw) if isinstance(raw, list) else [raw]
+    if not values or any(not isinstance(item, int) or isinstance(item, bool) for item in values):
+        raise ShapeInferenceError("Parameter 'axis' must be an integer or a list of integers")
+    if isinstance(raw, list) and definition_id != "layer.layer_norm":
+        raise ShapeInferenceError("Only layer normalization accepts a list for parameter 'axis'")
+    axes = sorted({_normalize_axis(int(item), rank) for item in values})
+    if 0 in axes:
+        raise ShapeInferenceError("Normalization cannot use the batch axis")
+    trailing_only = definition_id == "layer.layer_norm" or (
+        definition_id == "layer.rms_norm" and keras_enabled
+    )
+    if (
+        execution_backend == ExecutionBackend.PYTORCH
+        and trailing_only
+        and axes != list(range(rank - len(axes), rank))
+    ):
+        raise ShapeInferenceError("PyTorch requires parameter 'axis' to select the trailing axes")
+    return axes
+
+
+###############################################################################
+def _recurrent_bias_vectors(
+    cell: str,
+    reset_after: bool,
+    execution_backend: ExecutionBackend | None,
+    keras_enabled: bool,
+) -> int:
+    """Count bias vectors per cell; PyTorch and Flax cells store them differently from Keras."""
+
+    gates = {"simple_rnn": 1, "gru": 3, "lstm": 4}[cell]
+    if execution_backend == ExecutionBackend.PYTORCH and not keras_enabled:
+        return 2 * gates
+    if cell != "gru":
+        return gates
+    if execution_backend == ExecutionBackend.JAX and not keras_enabled:
+        return 4
+    return 2 * gates if reset_after else gates
 
 
 ###############################################################################
@@ -612,7 +656,13 @@ def _operation_shape(
 
 
 ###############################################################################
-def infer_shapes(graph: ModelGraph, catalog: NodeCatalog) -> list[ShapeSummary]:
+def infer_shapes(
+    graph: ModelGraph,
+    catalog: NodeCatalog,
+    execution_backend: ExecutionBackend | None = None,
+    keras_enabled: bool = True,
+) -> list[ShapeSummary]:
+    graph = graph_with_default_parameters(graph, catalog)
     nodes = {node.id: node for node in graph.nodes}
     outputs_by_node: dict[str, dict[str, TensorSpec]] = {}
     summaries: list[ShapeSummary] = []
@@ -699,6 +749,16 @@ def infer_shapes(graph: ModelGraph, catalog: NodeCatalog) -> list[ShapeSummary]:
                 output = _upsample_shape(source, parameters)
             else:
                 output = source
+            if (
+                node.definition_id == "transformer.positional_encoding"
+                and parameters.get("mode") == "learned"
+            ):
+                encoding_shape = source.shape[1:]
+                if any(not isinstance(item, int) for item in encoding_shape):
+                    raise ShapeInferenceError(
+                        "Learned positional encoding requires fixed sequence and feature dimensions"
+                    )
+                parameter_count = prod(cast(list[int], encoding_shape))
             if node.definition_id == "layer.prelu":
                 alpha_shape = list(source.shape[1:])
                 shared_axes = parameters.get("shared_axes")
@@ -730,27 +790,26 @@ def infer_shapes(graph: ModelGraph, catalog: NodeCatalog) -> list[ShapeSummary]:
             if node.definition_id == "layer.unit_norm":
                 parameter_count = 0
             else:
-                axis = _normalize_axis(_int_parameter(parameters, "axis", -1), source.rank)
-                normalized_dimension = source.shape[axis]
-                if node.definition_id == "layer.group_norm":
+                axes = _normalization_axes(
+                    node.definition_id, parameters, source.rank, execution_backend, keras_enabled
+                )
+                dimensions = [source.shape[axis] for axis in axes]
+                integer_dimensions = [item for item in dimensions if isinstance(item, int)]
+                size = (
+                    prod(integer_dimensions) if len(integer_dimensions) == len(dimensions) else None
+                )
+                if node.definition_id == "layer.group_norm" and size is not None:
                     groups = _optional_positive_int(parameters, "groups", 32)
-                    if isinstance(normalized_dimension, int) and normalized_dimension % groups != 0:
+                    if size % groups != 0:
                         raise ShapeInferenceError(
                             "Group normalization dimension must be divisible by groups"
                         )
-                    parameter_count = (
-                        normalized_dimension
-                        * (
-                            int(bool(parameters.get("scale", True)))
-                            + int(bool(parameters.get("center", True)))
-                        )
-                        if isinstance(normalized_dimension, int)
-                        else None
-                    )
-                else:
-                    parameter_count = (
-                        normalized_dimension if isinstance(normalized_dimension, int) else None
-                    )
+                vectors = int(bool(parameters.get("scale", True)))
+                if node.definition_id != "layer.rms_norm":
+                    vectors += int(bool(parameters.get("center", True)))
+                if node.definition_id == "layer.batch_norm":
+                    vectors += 2
+                parameter_count = None if size is None else size * vectors
         elif rule == "dense":
             if not input_specs:
                 raise ShapeInferenceError(f"{node_id} requires an input")
@@ -883,11 +942,9 @@ def infer_shapes(graph: ModelGraph, catalog: NodeCatalog) -> list[ShapeSummary]:
             if padding not in {"same", "valid"}:
                 raise ShapeInferenceError("padding must be 'same' or 'valid'")
             transposed = node.definition_id == "conv.transposed"
-            output_padding = [0] * dimensions
-            if transposed:
-                raw_output_padding = parameters.get("output_padding", output_padding)
-                if raw_output_padding is None:
-                    raw_output_padding = output_padding
+            output_padding: list[int] | None = None
+            raw_output_padding = parameters.get("output_padding")
+            if transposed and raw_output_padding is not None:
                 if not isinstance(raw_output_padding, list):
                     raise ShapeInferenceError(
                         f"Parameter 'output_padding' must contain {dimensions} non-negative integers"
@@ -930,18 +987,25 @@ def infer_shapes(graph: ModelGraph, catalog: NodeCatalog) -> list[ShapeSummary]:
                         raise ShapeInferenceError("Input channels must be divisible by groups")
                     if filters is not None and filters % groups != 0:
                         raise ShapeInferenceError("Filters must be divisible by groups")
-            for index, kernel_size, stride, dilation_rate in zip(
-                spatial_indices, kernel, strides, dilation, strict=True
-            ):
-                shape[index] = _convolution_size(
-                    shape[index],
-                    kernel=kernel_size,
-                    stride=stride,
-                    dilation=dilation_rate,
-                    padding=padding,
-                    transposed=transposed,
-                    output_padding=output_padding[spatial_indices.index(index)],
-                )
+            for position, index in enumerate(spatial_indices):
+                size = shape[index]
+                if transposed and isinstance(size, int):
+                    shape[index] = transposed_output_size(
+                        size,
+                        kernel=kernel[position],
+                        stride=strides[position],
+                        dilation=dilation[position],
+                        padding=padding,
+                        output_padding=None if output_padding is None else output_padding[position],
+                    )
+                else:
+                    shape[index] = _convolution_size(
+                        size,
+                        kernel=kernel[position],
+                        stride=strides[position],
+                        dilation=dilation[position],
+                        padding=padding,
+                    )
             shape[channel_index] = output_channels
             output = TensorSpec(shape=shape, dtype=source.dtype)
             kernel_elements = prod(kernel)
@@ -994,7 +1058,6 @@ def infer_shapes(graph: ModelGraph, catalog: NodeCatalog) -> list[ShapeSummary]:
                     stride=stride,
                     dilation=1,
                     padding=padding,
-                    transposed=False,
                 )
             output = TensorSpec(shape=shape, dtype=source.dtype)
             parameter_count = 0
@@ -1067,11 +1130,18 @@ def infer_shapes(graph: ModelGraph, catalog: NodeCatalog) -> list[ShapeSummary]:
             )
             output = TensorSpec(shape=output_shape, dtype=source.dtype)
             input_features = source.shape[-1]
-            bias_vectors = 2 if cell == "gru" and bool(parameters.get("reset_after", True)) else 1
+            bias_vectors = _recurrent_bias_vectors(
+                cell,
+                bool(parameters.get("reset_after", True)),
+                execution_backend,
+                keras_enabled,
+            )
             bias_count = units * bias_vectors if bool(parameters.get("use_bias", True)) else 0
             parameter_count = (
-                multiplier
-                * (input_features * units + (2 * layers - 1) * units * units + layers * bias_count)
+                (
+                    multiplier * (input_features * units + (2 * layers - 1) * units * units)
+                    + layers * bias_count
+                )
                 * (2 if node.definition_id == "recurrent.bidirectional" else 1)
                 if isinstance(input_features, int)
                 else None

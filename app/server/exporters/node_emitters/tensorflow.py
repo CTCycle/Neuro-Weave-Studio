@@ -106,6 +106,8 @@ def _dropout(context: NodeEmitterContext) -> EmissionResult:
 ###############################################################################
 def _flatten(context: NodeEmitterContext) -> EmissionResult:
     source = next(iter(context.input_expressions_by_target_port.values()))
+    if context.normalized_parameters.get("data_format") == "channels_first":
+        source = f"tf.transpose({source}, [0, *range(2, {source}.shape.rank), 1])"
     expression = f"tf.reshape({source}, [tf.shape({source})[0], -1])"
     dtype = context.normalized_parameters.get("dtype")
     if dtype is not None:
@@ -148,7 +150,7 @@ def _conv2d(context: NodeEmitterContext) -> EmissionResult:
     name = context.canonical_ir_node.variable_name
     expression = (
         f"_conv2d({source}, self.{name}_kernel, self.{name}_bias, "
-        f"{strides!r}, {dilation!r}, {padding!r}, {data_format!r})"
+        f"{strides!r}, {dilation!r}, {padding!r}, {data_format!r}, {int(parameters.get('groups', 1))!r})"
     )
     activation = str(parameters.get("activation", "linear"))
     if activation != "linear":

@@ -11,6 +11,32 @@ from .contracts import (
     safe_index_expression,
 )
 
+_ACTIVATIONS = {
+    "linear": "lambda value: value",
+    "relu": "nn.relu",
+    "sigmoid": "nn.sigmoid",
+    "tanh": "nn.tanh",
+    "gelu": "lambda value: nn.gelu(value, approximate=False)",
+    "softmax": "lambda value: nn.softmax(value, axis=-1)",
+    "softplus": "nn.softplus",
+    "softsign": "nn.soft_sign",
+    "elu": "nn.elu",
+    "selu": "nn.selu",
+    "silu": "nn.silu",
+    "swish": "nn.silu",
+    "mish": "lambda value: value * jnp.tanh(nn.softplus(value))",
+    "hard_sigmoid": "nn.hard_sigmoid",
+    "exponential": "jnp.exp",
+}
+
+
+###############################################################################
+def activation_function(activation: str) -> str:
+    try:
+        return f"({_ACTIVATIONS[activation]})"
+    except KeyError as exc:
+        raise ValueError(f"No native JAX activation adapter registered for {activation}") from exc
+
 
 ###############################################################################
 def _simple(context: NodeEmitterContext) -> EmissionResult:
@@ -102,17 +128,7 @@ def _detection(context: NodeEmitterContext) -> EmissionResult:
 def _activation(context: NodeEmitterContext) -> EmissionResult:
     source = next(iter(context.input_expressions_by_target_port.values()))
     activation = str(context.normalized_parameters.get("activation", "relu"))
-    function = {
-        "linear": "lambda value: value",
-        "relu": "nn.relu",
-        "sigmoid": "nn.sigmoid",
-        "tanh": "nn.tanh",
-        "gelu": "nn.gelu",
-        "softmax": "(lambda value: nn.softmax(value, axis=-1))",
-    }.get(activation)
-    if function is None:
-        raise ValueError(f"No native JAX activation adapter registered for {activation}")
-    expression = f"({function})({source})"
+    expression = f"{activation_function(activation)}({source})"
     dtype = context.normalized_parameters.get("dtype")
     if dtype is not None:
         expression = f"jnp.asarray({expression}, dtype=jnp.dtype({dtype!r}))"
@@ -136,6 +152,8 @@ def _dropout(context: NodeEmitterContext) -> EmissionResult:
 ###############################################################################
 def _flatten(context: NodeEmitterContext) -> EmissionResult:
     source = next(iter(context.input_expressions_by_target_port.values()))
+    if context.normalized_parameters.get("data_format") == "channels_first":
+        source = f"jnp.moveaxis({source}, 1, -1)"
     expression = f"jnp.reshape({source}, ({source}.shape[0], -1))"
     dtype = context.normalized_parameters.get("dtype")
     if dtype is not None:
@@ -171,16 +189,7 @@ def _conv1d(context: NodeEmitterContext) -> EmissionResult:
     activation = str(parameters.get("activation", "linear"))
     expression = name
     if activation != "linear":
-        function = {
-            "relu": "nn.relu",
-            "gelu": "nn.gelu",
-            "sigmoid": "nn.sigmoid",
-            "tanh": "nn.tanh",
-            "softmax": "(lambda value: nn.softmax(value, axis=-1))",
-        }.get(activation)
-        if function is None:
-            raise ValueError(f"No native JAX activation adapter registered for {activation}")
-        expression = f"({function})({name})"
+        expression = f"{activation_function(activation)}({name})"
     if parameters.get("dtype") is not None:
         expression = f"jnp.asarray({expression}, dtype=jnp.dtype({parameters['dtype']!r}))"
     return EmissionResult(
@@ -205,12 +214,11 @@ def _conv2d(context: NodeEmitterContext) -> EmissionResult:
     kernel_size = tuple(int(value) for value in parameters.get("kernel_size", [3, 3]))
     strides = tuple(int(value) for value in parameters.get("strides", [1, 1]))
     dilation = tuple(int(value) for value in parameters.get("dilation_rate", [1, 1]))
-    if int(parameters.get("groups", 1)) != 1:
-        raise ValueError("Native JAX Conv2D currently supports groups=1 only")
     setup.append(
         f"{name} = nn.Conv(features={int(parameters.get('filters', 32))}, "
         f"kernel_size={kernel_size!r}, strides={strides!r}, "
-        f"input_dilation={dilation!r}, padding={padding!r}, "
+        f"kernel_dilation={dilation!r}, padding={padding!r}, "
+        f"feature_group_count={int(parameters.get('groups', 1))}, "
         f"use_bias={bool(parameters.get('use_bias', True))!r}, name={name!r})({input_name})"
     )
     if data_format == "channels_first":
@@ -218,16 +226,7 @@ def _conv2d(context: NodeEmitterContext) -> EmissionResult:
     activation = str(parameters.get("activation", "linear"))
     expression = name
     if activation != "linear":
-        function = {
-            "relu": "nn.relu",
-            "gelu": "nn.gelu",
-            "sigmoid": "nn.sigmoid",
-            "tanh": "nn.tanh",
-            "softmax": "(lambda value: nn.softmax(value, axis=-1))",
-        }.get(activation)
-        if function is None:
-            raise ValueError(f"No native JAX activation adapter registered for {activation}")
-        expression = f"({function})({name})"
+        expression = f"{activation_function(activation)}({name})"
     if parameters.get("dtype") is not None:
         expression = f"jnp.asarray({expression}, dtype=jnp.dtype({parameters['dtype']!r}))"
     return EmissionResult(
@@ -264,16 +263,7 @@ def _conv3d(context: NodeEmitterContext) -> EmissionResult:
     activation = str(parameters.get("activation", "linear"))
     expression = name
     if activation != "linear":
-        function = {
-            "relu": "nn.relu",
-            "gelu": "nn.gelu",
-            "sigmoid": "nn.sigmoid",
-            "tanh": "nn.tanh",
-            "softmax": "(lambda value: nn.softmax(value, axis=-1))",
-        }.get(activation)
-        if function is None:
-            raise ValueError(f"No native JAX activation adapter registered for {activation}")
-        expression = f"({function})({name})"
+        expression = f"{activation_function(activation)}({name})"
     if parameters.get("dtype") is not None:
         expression = f"jnp.asarray({expression}, dtype=jnp.dtype({parameters['dtype']!r}))"
     return EmissionResult(
@@ -293,16 +283,7 @@ def _dense(context: NodeEmitterContext) -> EmissionResult:
     )
     activation = str(parameters.get("activation", "linear"))
     if activation != "linear":
-        function = {
-            "relu": "nn.relu",
-            "gelu": "nn.gelu",
-            "sigmoid": "nn.sigmoid",
-            "tanh": "nn.tanh",
-            "softmax": "(lambda value: nn.softmax(value, axis=-1))",
-        }.get(activation)
-        if function is None:
-            raise ValueError(f"No native JAX activation adapter registered for {activation}")
-        expression = f"({function})({expression})"
+        expression = f"{activation_function(activation)}({expression})"
     if parameters.get("dtype") is not None:
         expression = f"jnp.asarray({expression}, dtype=jnp.dtype({parameters['dtype']!r}))"
     return EmissionResult(output_expressions={context.materialized_output_ports[0].id: expression})

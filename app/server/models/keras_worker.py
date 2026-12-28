@@ -8,6 +8,7 @@ import importlib
 from collections.abc import Callable, Sequence
 from typing import Any, cast
 
+from common.catalogs.defaults import graph_with_default_parameters
 from common.catalogs.loader import NodeCatalog, get_node_catalog
 from common.catalogs.operation_emitter import (
     apply_runtime_operation,
@@ -19,6 +20,7 @@ from exporters.node_emitters import NodeRuntimeContext, registry_for_backend
 from models.keras_layers import (
     ConstantSource,
     GeluActivation,
+    LearnedPositionalEncoding,
     ParameterSource,
     SinusoidalPositionalEncoding,
     StaticGraphModel,
@@ -49,6 +51,18 @@ def _base_layer_kwargs(parameters: dict[str, Any]) -> dict[str, Any]:
         for key in ("dtype", "trainable", "autocast")
         if key in parameters and parameters[key] is not None
     }
+
+
+###############################################################################
+def _apply_spatial_layer(
+    layer: Any, source: Any, parameters: dict[str, Any], dimensions: int
+) -> Any:
+    """Apply a layer whose Keras 1-D variant only accepts channels-last input."""
+
+    if dimensions > 1 or parameters.get("data_format", "channels_last") == "channels_last":
+        return layer(source)
+    swap = layers.Permute((2, 1))
+    return swap(layer(swap(source)))
 
 
 ###############################################################################
@@ -238,6 +252,7 @@ def build_model(
     _checkpoint(checkpoint)
     prepare_runtime(graph)
     catalog = catalog or get_node_catalog()
+    graph = graph_with_default_parameters(graph, catalog)
     shape_summaries = {summary.node_id: summary for summary in infer_shapes(graph, catalog)}
     nodes = {node.id: node for node in graph.nodes}
     tensors: dict[str, Any] = {}
@@ -682,7 +697,9 @@ def build_model(
                 kwargs["data_format"] = params.get("data_format", "channels_last")
             if dimensions == 2:
                 kwargs["interpolation"] = params.get("interpolation", "nearest")
-            tensors[node_id] = layer_type(params.get("size", [2] * dimensions), **kwargs)(source)
+            size = params.get("size", [2] * dimensions)
+            layer = layer_type(size[0] if dimensions == 1 else size, **kwargs)
+            tensors[node_id] = _apply_spatial_layer(layer, source, params, dimensions)
         elif definition in {"conv.padding", "conv.cropping"}:
             dimensions = int(params.get("dimensions", 2))
             prefix = "ZeroPadding" if definition == "conv.padding" else "Cropping"
@@ -691,7 +708,9 @@ def build_model(
             if dimensions > 1:
                 kwargs["data_format"] = params.get("data_format", "channels_last")
             key = "padding" if definition == "conv.padding" else "cropping"
-            tensors[node_id] = layer_type(params.get(key), **kwargs)(source)
+            pairs = params[key]
+            layer = layer_type(pairs[0] if dimensions == 1 else pairs, **kwargs)
+            tensors[node_id] = _apply_spatial_layer(layer, source, params, dimensions)
         elif definition in {"recurrent.simple_rnn", "recurrent.lstm", "recurrent.gru"}:
             cell = definition.removeprefix("recurrent.")
             tensors[node_id] = _recurrent_layer(cell, params, graph, name=node.id)(source)
@@ -755,6 +774,10 @@ def build_model(
             tensors[node_id] = layers.Add(name=node.id)(inputs)
         elif definition == "merge.concatenate":
             tensors[node_id] = layers.Concatenate(axis=params.get("axis", -1), name=node.id)(inputs)
+        elif definition == "transformer.positional_encoding" and params.get("mode") == "learned":
+            tensors[node_id] = LearnedPositionalEncoding(
+                **_base_layer_kwargs(params), name=node.id
+            )(source)
         elif definition == "transformer.positional_encoding":
             source_shape = getattr(source, "shape", None)
             if incoming_edges:

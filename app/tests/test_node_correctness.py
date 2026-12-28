@@ -1,0 +1,435 @@
+# Copyright © 2026 Thomas Virdis
+# Licensed under the MIT License.
+
+"""Compare the values computed by every native backend with the Keras reference."""
+
+from __future__ import annotations
+
+import importlib
+from collections.abc import Callable
+from math import prod
+from typing import Any
+
+import numpy as np
+import pytest
+from test_native_backend_parity import edge, native_parity_backends, node, require_backend
+
+from common.catalogs.loader import get_node_catalog
+from domain.enums import ExecutionBackend
+from domain.graph import ModelGraph
+from models.native_runtime import build_native_model, forward_native
+from services.validation_service import ValidationService
+
+FILL = 0.1
+Case = tuple[str, dict[str, Any], list[list[int]]]
+
+
+###############################################################################
+def _to_numpy(value: Any) -> np.ndarray:
+    return value.detach().cpu().numpy() if hasattr(value, "detach") else np.asarray(value)
+
+
+###############################################################################
+def _graph(definition_id: str, parameters: dict[str, Any], shapes: list[list[int]]) -> ModelGraph:
+    ports = [port.id for port in get_node_catalog().get(definition_id, 1).inputs]
+    dtype = "int64" if definition_id == "layer.embedding" else "float32"
+    inputs = [
+        node(f"input_{index}", "input.tensor", {"shape": shape, "dtype": dtype})
+        for index, shape in enumerate(shapes)
+    ]
+    return ModelGraph(
+        nodes=[*inputs, node("operation", definition_id, parameters)],
+        edges=[
+            edge(f"edge_{index}", item.id, "operation", ports[min(index, len(ports) - 1)])
+            for index, item in enumerate(inputs)
+        ],
+    )
+
+
+###############################################################################
+def _inputs(definition_id: str, shapes: list[list[int]]) -> list[np.ndarray]:
+    generator = np.random.default_rng(7)
+    if definition_id == "layer.embedding":
+        return [generator.integers(0, 10, (2, *shape)) for shape in shapes]
+    return [generator.normal(size=(2, *shape)).astype("float32") for shape in shapes]
+
+
+###############################################################################
+def _weight(path: str, shape: Any, split_bias: bool) -> np.ndarray:
+    """One value for every weight, so layouts that differ between frameworks still agree."""
+
+    value = np.full(tuple(int(item) for item in shape), FILL, dtype="float32")
+    if "moving_mean" in path:
+        value[:] = 0
+    elif "moving_variance" in path:
+        value[:] = 1
+    elif split_bias and "bias" in path and value.ndim == 2:
+        # Keras and TensorFlow GRU cells keep separate input and recurrent bias rows.
+        value[0] = 0
+    return value
+
+
+###############################################################################
+def _is_gru(definition_id: str, parameters: dict[str, Any]) -> bool:
+    return definition_id == "recurrent.gru" or parameters.get("cell") == "gru"
+
+
+###############################################################################
+def _keras_output(
+    definition_id: str,
+    parameters: dict[str, Any],
+    inputs: list[np.ndarray],
+    weights: list[np.ndarray] | None = None,
+) -> tuple[np.ndarray, list[np.ndarray]]:
+    keras: Any = pytest.importorskip("keras")
+    build_model = importlib.import_module("models.keras_worker").build_model
+    # TensorFlow has no channels-first CPU kernels: run the reference channels-last.
+    channels_first = parameters.get("data_format") == "channels_first"
+    if channels_first:
+        parameters = {**parameters, "data_format": "channels_last"}
+        inputs = [np.moveaxis(value, 1, -1) for value in inputs]
+    model = build_model(
+        _graph(definition_id, parameters, [list(value.shape[1:]) for value in inputs])
+    )
+    variables = [item for item in model.weights if "seed" not in item.path]
+    if weights is None:
+        split_bias = _is_gru(definition_id, parameters)
+        weights = [_weight(item.path, item.shape, split_bias) for item in variables]
+    for variable, value in zip(variables, weights, strict=True):
+        variable.assign(value)
+    tensors = [keras.ops.convert_to_tensor(value) for value in inputs]
+    output = _to_numpy(model(tensors if len(tensors) > 1 else tensors[0], training=False))
+    if channels_first and output.ndim == inputs[0].ndim:
+        output = np.moveaxis(output, -1, 1)
+    return output, weights
+
+
+###############################################################################
+def _native_handle(backend: ExecutionBackend, graph: ModelGraph, inputs: list[np.ndarray]) -> Any:
+    convert = {
+        ExecutionBackend.TENSORFLOW: ("tensorflow", "constant"),
+        ExecutionBackend.PYTORCH: ("torch", "as_tensor"),
+        ExecutionBackend.JAX: ("jax.numpy", "asarray"),
+    }[backend]
+    factory = getattr(importlib.import_module(convert[0]), convert[1])
+    return build_native_model(
+        graph, backend, zero_parameters=False, input_values=[factory(value) for value in inputs]
+    )
+
+
+###############################################################################
+def _native_variables(handle: Any) -> dict[str, Any]:
+    if handle.backend is ExecutionBackend.PYTORCH:
+        return dict(handle.model.named_parameters())
+    if handle.backend is ExecutionBackend.TENSORFLOW:
+        return {item.name: item for item in handle.model.variables if "moving" not in item.name}
+    flatten = importlib.import_module("flax.traverse_util").flatten_dict
+    return flatten(handle.variables, sep="/")
+
+
+###############################################################################
+def _assign_native(handle: Any, values: dict[str, np.ndarray]) -> None:
+    if handle.backend is ExecutionBackend.PYTORCH:
+        torch = importlib.import_module("torch")
+        with torch.no_grad():
+            for name, parameter in handle.model.named_parameters():
+                parameter.copy_(torch.as_tensor(values[name]))
+    elif handle.backend is ExecutionBackend.TENSORFLOW:
+        for name, variable in _native_variables(handle).items():
+            variable.assign(values[name])
+    else:
+        jnp = importlib.import_module("jax.numpy")
+        unflatten = importlib.import_module("flax.traverse_util").unflatten_dict
+        handle.variables = unflatten(
+            {name: jnp.asarray(value) for name, value in values.items()}, sep="/"
+        )
+
+
+###############################################################################
+def _uniform_native_weights(handle: Any, split_bias: bool) -> dict[str, np.ndarray]:
+    values: dict[str, np.ndarray] = {}
+    for name, variable in _native_variables(handle).items():
+        if name.startswith("batch_stats"):
+            values[name] = np.asarray(variable)
+            continue
+        values[name] = _weight(name, variable.shape, split_bias)
+        # PyTorch and Flax expose the same input bias as a separate vector.
+        if "bias_ih" in name or name.endswith("in/bias"):
+            values[name] = np.zeros_like(values[name])
+    return values
+
+
+###############################################################################
+def _assert_native_matches(
+    backend: ExecutionBackend,
+    case: Case,
+    expected: np.ndarray,
+    inputs: list[np.ndarray],
+    native_weights: Callable[[Any], dict[str, np.ndarray]] | None = None,
+) -> None:
+    definition_id, parameters, shapes = case
+    graph = _graph(definition_id, parameters, shapes)
+    result = ValidationService(get_node_catalog()).validate(graph, backend, False)
+    assert result.valid, result.diagnostics
+    summary = next(item for item in result.shape_summaries if item.node_id == "operation")
+    handle = _native_handle(backend, graph, inputs)
+    if native_weights is None:
+        values = _uniform_native_weights(handle, _is_gru(definition_id, parameters))
+    else:
+        values = native_weights(handle)
+    _assign_native(handle, values)
+    outputs = [_to_numpy(item) for item in forward_native(handle)]
+
+    assert len(outputs) == len(summary.outputs)
+    inferred = next(iter(summary.outputs.values()))
+    assert [None, *outputs[0].shape[1:]] == inferred.shape
+    assert str(outputs[0].dtype) == inferred.dtype.value
+    assert handle.parameter_count() == summary.parameter_count
+    np.testing.assert_allclose(outputs[0], expected, rtol=1e-3, atol=1e-4)
+
+
+###############################################################################
+def _spatial(dimensions: int, channels: int = 2, size: int = 7) -> list[list[int]]:
+    return [[size] * dimensions + [channels]]
+
+
+CASES: list[Case] = []
+for dims in (1, 2, 3):
+    channels_first_shape = [[2] + [7] * dims]
+    convolution = {"filters": 4, "kernel_size": [3] * dims, "strides": [1] * dims}
+    CASES.extend(
+        [
+            (f"conv.conv{dims}d", {**convolution, "groups": 2}, _spatial(dims)),
+            (f"conv.conv{dims}d", {**convolution, "strides": [2] * dims}, _spatial(dims)),
+            (
+                f"conv.conv{dims}d",
+                {**convolution, "data_format": "channels_first", "padding": "valid"},
+                channels_first_shape,
+            ),
+            ("conv.padding", {"dimensions": dims, "padding": [[1, 2]] * dims}, _spatial(dims)),
+            (
+                "conv.cropping",
+                {"dimensions": dims, "cropping": [[2, 1]] * dims, "data_format": "channels_first"},
+                channels_first_shape,
+            ),
+            ("conv.upsampling", {"dimensions": dims, "size": [2] * dims}, _spatial(dims)),
+        ]
+    )
+    CASES.extend(
+        [
+            (
+                f"conv.{mode}_pool{dims}d",
+                {"pool_size": [3] * dims, "strides": [2] * dims, "padding": "same"},
+                _spatial(dims, size=6),
+            )
+            for mode in ("average", "max")
+        ]
+    )
+    CASES.extend(
+        [
+            (
+                "conv.transposed",
+                {
+                    "dimensions": dims,
+                    "filters": 3,
+                    "kernel_size": [kernel] * dims,
+                    "strides": [stride] * dims,
+                    "padding": padding,
+                    **extra,
+                },
+                _spatial(dims, size=5),
+            )
+            for kernel, stride, padding, extra in (
+                (3, 2, "same", {}),
+                (2, 3, "valid", {}),
+                (4, 2, "same", {"output_padding": [1] * dims}),
+            )
+        ]
+    )
+CASES.extend(
+    [
+        ("conv.conv1d", {"filters": 4, "kernel_size": [3], "dilation_rate": [2]}, _spatial(1)),
+        (
+            "conv.conv2d",
+            {"filters": 4, "kernel_size": [3, 3], "dilation_rate": [2, 2]},
+            _spatial(2),
+        ),
+        (
+            "conv.separable",
+            {"dimensions": 1, "filters": 3, "kernel_size": [3], "depth_multiplier": 2},
+            _spatial(1),
+        ),
+        ("conv.separable", {"filters": 3, "kernel_size": [3, 3]}, _spatial(2)),
+        ("layer.batch_norm", {"epsilon": 0.1}, [[3, 4]]),
+        ("layer.batch_norm", {"axis": 1}, [[3, 5, 4]]),
+        ("layer.layer_norm", {}, [[3, 4]]),
+        ("layer.layer_norm", {"axis": [-2, -1]}, [[3, 5, 4]]),
+        ("layer.rms_norm", {}, [[3, 4]]),
+        ("layer.group_norm", {"groups": 2}, [[3, 4]]),
+        ("layer.unit_norm", {}, [[3, 4]]),
+        ("layer.flatten", {"data_format": "channels_first"}, [[2, 3, 4]]),
+        ("layer.embedding", {"vocabulary_size": 10, "embedding_dim": 3}, [[5]]),
+        ("layer.prelu", {}, [[3, 4]]),
+        ("transformer.positional_encoding", {"mode": "sinusoidal"}, [[5, 7]]),
+        ("transformer.positional_encoding", {"mode": "learned"}, [[5, 8]]),
+        ("transformer.feed_forward", {}, [[5, 8]]),
+        ("attention.multi_head", {"num_heads": 2, "key_dim": 3}, [[5, 8], [3, 8]]),
+        ("attention.cross", {"num_heads": 2, "key_dim": 3}, [[5, 8], [3, 6]]),
+        ("attention.self", {"num_heads": 2, "key_dim": 3, "value_dim": 5}, [[5, 8]]),
+    ]
+)
+for cell in ("simple_rnn", "gru", "lstm"):
+    CASES.extend(
+        [
+            (f"recurrent.{cell}", {"units": 3, "return_sequences": True}, [[5, 4]]),
+            ("recurrent.stack", {"cell": cell, "units": 3, "layers": 2}, [[5, 4]]),
+            ("recurrent.bidirectional", {"cell": cell, "units": 3, "merge_mode": "sum"}, [[5, 4]]),
+            (
+                "recurrent.bidirectional",
+                {"cell": cell, "units": 3, "merge_mode": "concat", "return_sequences": True},
+                [[5, 4]],
+            ),
+        ]
+    )
+for pre_norm in (True, False):
+    block = {"num_heads": 2, "key_dim": 3, "layers": 2, "pre_norm": pre_norm}
+    CASES.extend(
+        [
+            ("transformer.encoder_block", block, [[5, 8]]),
+            ("transformer.stack", block, [[5, 8]]),
+            ("transformer.decoder_block", block, [[5, 8], [3, 6]]),
+        ]
+    )
+CASES.extend(
+    [
+        ("layer.activation", {"activation": option}, [[3, 4]])
+        for option in get_node_catalog().get("layer.activation", 1).parameters[0].options
+    ]
+)
+
+
+###############################################################################
+@pytest.mark.parametrize("backend", native_parity_backends())
+@pytest.mark.parametrize(
+    "case", CASES, ids=[f"{index}-{case[0]}" for index, case in enumerate(CASES)]
+)
+def test_native_node_matches_keras(backend: ExecutionBackend, case: Case) -> None:
+    require_backend(backend)
+    inputs = _inputs(case[0], case[2])
+    expected, _ = _keras_output(case[0], case[1], inputs)
+    _assert_native_matches(backend, case, expected, inputs)
+
+
+KERNEL_CASES: list[Case] = [
+    ("layer.dense", {"units": 3, "activation": "tanh"}, [[4]]),
+    ("conv.conv1d", {"filters": 4, "kernel_size": [3]}, _spatial(1)),
+    ("conv.conv2d", {"filters": 4, "kernel_size": [3, 2]}, _spatial(2)),
+    ("conv.conv3d", {"filters": 4, "kernel_size": [3, 2, 1]}, _spatial(3)),
+    ("conv.depthwise", {"dimensions": 1, "kernel_size": [3], "depth_multiplier": 2}, _spatial(1)),
+    ("conv.depthwise", {"kernel_size": [3, 2], "depth_multiplier": 2}, _spatial(2)),
+    ("conv.transposed", {"filters": 3, "kernel_size": [3, 2], "strides": [2, 1]}, _spatial(2)),
+    ("layer.embedding", {"vocabulary_size": 10, "embedding_dim": 3}, [[5]]),
+    ("layer.layer_norm", {}, [[3, 4]]),
+]
+
+
+###############################################################################
+def _native_kernel(backend: ExecutionBackend, definition_id: str, kernel: np.ndarray) -> np.ndarray:
+    """Convert a Keras weight to the layout used by one native backend."""
+
+    if definition_id == "conv.depthwise" and backend is not ExecutionBackend.TENSORFLOW:
+        kernel = kernel.reshape(*kernel.shape[:-2], 1, prod(kernel.shape[-2:]))
+    if backend is ExecutionBackend.PYTORCH and definition_id != "layer.embedding":
+        return kernel.transpose(-1 % kernel.ndim, kernel.ndim - 2, *range(kernel.ndim - 2))
+    return kernel
+
+
+###############################################################################
+@pytest.mark.parametrize("backend", native_parity_backends())
+@pytest.mark.parametrize("case", KERNEL_CASES, ids=[case[0] for case in KERNEL_CASES])
+def test_native_node_matches_keras_with_distinct_weights(
+    backend: ExecutionBackend, case: Case
+) -> None:
+    require_backend(backend)
+    inputs = _inputs(case[0], case[2])
+    _, template = _keras_output(case[0], case[1], inputs)
+    generator = np.random.default_rng(11)
+    weights = [generator.normal(size=item.shape).astype("float32") for item in template]
+    expected, _ = _keras_output(case[0], case[1], inputs, weights)
+
+    def native_weights(handle: Any) -> dict[str, np.ndarray]:
+        matrix = weights[0]
+        vector = weights[-1]
+        if matrix.ndim > 1:
+            matrix = _native_kernel(backend, case[0], matrix)
+        return {
+            name: vector if any(key in name for key in ("bias", "beta")) else matrix
+            for name in _native_variables(handle)
+        }
+
+    _assert_native_matches(backend, case, expected, inputs, native_weights)
+
+
+###############################################################################
+@pytest.mark.parametrize("backend", native_parity_backends())
+def test_native_batch_norm_uses_moving_statistics(backend: ExecutionBackend) -> None:
+    require_backend(backend)
+    inputs = _inputs("layer.batch_norm", [[4]])
+    mean = np.array([0.5, -1.0, 2.0, 0.0], dtype="float32")
+    variance = np.array([4.0, 1.0, 0.25, 9.0], dtype="float32")
+    handle = _native_handle(backend, _graph("layer.batch_norm", {"epsilon": 0.0}, [[4]]), inputs)
+    if backend is ExecutionBackend.PYTORCH:
+        torch = importlib.import_module("torch")
+        for name, buffer in handle.model.named_buffers():
+            if name.endswith("running_mean"):
+                buffer.copy_(torch.as_tensor(mean))
+            elif name.endswith("running_var"):
+                buffer.copy_(torch.as_tensor(variance))
+    elif backend is ExecutionBackend.TENSORFLOW:
+        for variable in handle.model.variables:
+            if "moving_mean" in variable.name:
+                variable.assign(mean)
+            elif "moving_variance" in variable.name:
+                variable.assign(variance)
+    else:
+        _assign_native(
+            handle,
+            {
+                name: mean
+                if name.endswith("/mean")
+                else variance
+                if name.endswith("/var")
+                else np.asarray(value)
+                for name, value in _native_variables(handle).items()
+            },
+        )
+    expected = (inputs[0] - mean) / np.sqrt(variance)
+
+    np.testing.assert_allclose(_to_numpy(forward_native(handle)[0]), expected, rtol=1e-4)
+
+
+###############################################################################
+@pytest.mark.parametrize(
+    ("definition_id", "parameters", "shape", "backend", "keras_enabled"),
+    [
+        ("layer.layer_norm", {"axis": 1}, [3, 4], ExecutionBackend.PYTORCH, True),
+        ("layer.layer_norm", {"axis": [0]}, [3, 4], ExecutionBackend.JAX, True),
+        ("layer.batch_norm", {"axis": [1]}, [3, 4], ExecutionBackend.JAX, False),
+        ("recurrent.gru", {"use_bias": False}, [5, 4], ExecutionBackend.JAX, False),
+        ("recurrent.stack", {"return_state": True}, [5, 4], ExecutionBackend.JAX, True),
+        ("recurrent.bidirectional", {"go_backwards": True}, [5, 4], ExecutionBackend.JAX, True),
+    ],
+)
+def test_configuration_without_backend_support_is_rejected(
+    definition_id: str,
+    parameters: dict[str, Any],
+    shape: list[int],
+    backend: ExecutionBackend,
+    keras_enabled: bool,
+) -> None:
+    graph = _graph(definition_id, parameters, [shape])
+
+    result = ValidationService(get_node_catalog()).validate(graph, backend, keras_enabled)
+
+    assert not result.valid
+    assert any(item.node_id == "operation" for item in result.diagnostics)

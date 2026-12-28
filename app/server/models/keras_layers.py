@@ -67,6 +67,22 @@ class SinusoidalPositionalEncoding(keras_layers.Layer):
 
 
 ###############################################################################
+@keras_api.saving.register_keras_serializable(package="NeuroWeave")
+class LearnedPositionalEncoding(keras_layers.Layer):
+    """Add one trainable vector per sequence position."""
+
+    # -------------------------------------------------------------------------
+    def build(self, input_shape: Any) -> None:
+        self.embedding = self.add_weight(
+            name="embedding", shape=tuple(input_shape[1:]), initializer="zeros"
+        )
+
+    # -------------------------------------------------------------------------
+    def call(self, inputs: Any) -> Any:
+        return inputs + keras_api.ops.cast(self.embedding, inputs.dtype)[None, :, :]
+
+
+###############################################################################
 def _static_dimension(shape: Any, axis: int) -> Any:
     """Read one optional static dimension from a backend tensor shape."""
     if shape is None or len(shape) <= axis:

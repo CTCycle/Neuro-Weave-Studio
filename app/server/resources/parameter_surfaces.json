@@ -2661,7 +2661,6 @@
         ],
         "required": false,
         "constraints": {
-          "length": 2,
           "item_min": 1
         },
         "options": [],

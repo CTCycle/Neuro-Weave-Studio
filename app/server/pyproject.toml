@@ -94,6 +94,7 @@ ignore = ["B008", "E501"]
 [tool.pyright]
 pythonPlatform = "Windows"
 include = [".", "../scripts", "../tests"]
+extraPaths = ["../tests"]
 exclude = [".venv"]
 typeCheckingMode = "strict"
 pythonVersion = "3.13"

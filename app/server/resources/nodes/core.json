@@ -484,14 +484,6 @@
           "supported": true,
           "notes": "Exported with PyTorch LayerNorm for trailing normalized axes.",
           "parameters": {
-            "axis": {
-              "allowed_values": [
-                [
-                  -1
-                ]
-              ],
-              "notes": "Native PyTorch LayerNorm normalizes the trailing feature axis."
-            },
             "center": {
               "allowed_values": [
                 true

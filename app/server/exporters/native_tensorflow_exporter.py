@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import Any, cast
 
+from common.catalogs.defaults import graph_with_default_parameters
 from common.catalogs.loader import NodeCatalog, get_node_catalog
 from common.catalogs.operation_emitter import emit_operation_source
 from domain.compilation import CanonicalModelIR
@@ -14,6 +15,7 @@ from domain.compilation_catalog import (
     get_compilation_catalog,
 )
 from domain.compilation_plan import CompilationObject
+from domain.convolution import transposed_crop
 from domain.graph import ModelGraph
 from domain.ports import materialized_outputs
 from domain.tensor import TensorSpec
@@ -438,15 +440,32 @@ class NativeTensorFlowSourceExporter(SourceExporter):
     # -------------------------------------------------------------------------
     @classmethod
     def _normalization_axes(cls, value: object, rank: int) -> list[int]:
-        if not isinstance(value, list) or not value:
-            raise ValueError("TensorFlow LayerNorm expects a non-empty axis list")
-        values = cast(list[Any], value)
-        axes = [cls._axis(item, rank) for item in values]
-        if axes != list(range(rank - len(axes), rank)):
-            raise ValueError(
-                "TensorFlow LayerNorm requires normalized axes at the end of the tensor"
-            )
-        return axes
+        values = cast(list[Any], value) if isinstance(value, list) else [value]
+        return sorted({cls._axis(item, rank) for item in values})
+
+    # -------------------------------------------------------------------------
+    @classmethod
+    def _transposed_values(
+        cls, parameters: dict[str, Any], dimensions: int
+    ) -> list[dict[str, Any]]:
+        kernel_size = cls._spatial_values(parameters, "kernel_size", dimensions, [3] * dimensions)
+        strides = cls._spatial_values(parameters, "strides", dimensions, [1] * dimensions)
+        dilation = cls._spatial_values(parameters, "dilation_rate", dimensions, [1] * dimensions)
+        output_padding = (
+            (None,) * dimensions
+            if parameters.get("output_padding") is None
+            else cls._spatial_nonnegative(parameters, "output_padding", dimensions, [])
+        )
+        return [
+            {
+                "kernel": kernel_size[index],
+                "stride": strides[index],
+                "dilation": dilation[index],
+                "padding": str(parameters.get("padding", "valid")),
+                "output_padding": output_padding[index],
+            }
+            for index in range(dimensions)
+        ]
 
     # -------------------------------------------------------------------------
     def generate(
@@ -459,6 +478,7 @@ class NativeTensorFlowSourceExporter(SourceExporter):
     ) -> str:
         catalog = catalog or get_node_catalog()
         compilation_catalog = compilation_catalog or get_compilation_catalog()
+        graph = graph_with_default_parameters(graph, catalog)
         nodes = {node.id: node for node in graph.nodes}
         summaries = self._summary_map(ir)
         lines = [
@@ -475,6 +495,14 @@ class NativeTensorFlowSourceExporter(SourceExporter):
             "    if name == 'tanh': return tf.nn.tanh(value)",
             "    if name == 'gelu': return tf.nn.gelu(value)",
             "    if name == 'softmax': return tf.nn.softmax(value, axis=-1)",
+            "    if name == 'softplus': return tf.nn.softplus(value)",
+            "    if name == 'softsign': return tf.nn.softsign(value)",
+            "    if name == 'elu': return tf.nn.elu(value)",
+            "    if name == 'selu': return tf.nn.selu(value)",
+            "    if name in {'silu', 'swish'}: return tf.nn.silu(value)",
+            "    if name == 'mish': return value * tf.math.tanh(tf.nn.softplus(value))",
+            "    if name == 'hard_sigmoid': return tf.nn.relu6(value + 3.0) / 6.0",
+            "    if name == 'exponential': return tf.math.exp(value)",
             "    raise ValueError(f'Unsupported TensorFlow activation: {name}')",
             "",
             "",
@@ -498,11 +526,28 @@ class NativeTensorFlowSourceExporter(SourceExporter):
             "    return tf.pad(value, paddings, constant_values=tf.cast(fill_value, value.dtype))",
             "",
             "",
-            "def _conv2d(value, kernel, bias, strides, dilation, padding, data_format):",
+            "def _dilate_kernel(kernel, dilation):",
+            "    for axis, rate in enumerate(dilation):",
+            "        if rate > 1:",
+            "            size = kernel.shape[axis]",
+            "            kernel = tf.repeat(kernel, rate, axis=axis)",
+            "            mask = tf.reshape(tf.cast(tf.range(size * rate) % rate == 0, kernel.dtype), [-1 if index == axis else 1 for index in range(kernel.shape.rank)])",
+            "            kernel = tf.gather(kernel * mask, tf.range((size - 1) * rate + 1), axis=axis)",
+            "    return kernel",
+            "",
+            "",
+            "def _grouped(operation, value, kernel, groups):",
+            "    if groups == 1: return operation(value, kernel)",
+            "    parts = zip(tf.split(value, groups, axis=-1), tf.split(kernel, groups, axis=-1))",
+            "    return tf.concat([operation(part, kernel_part) for part, kernel_part in parts], axis=-1)",
+            "",
+            "",
+            "def _conv2d(value, kernel, bias, strides, dilation, padding, data_format, groups):",
             "    channels_first = data_format == 'channels_first'",
             "    current = tf.transpose(value, [0, 2, 3, 1]) if channels_first else value",
             "    if padding == 'same': current = _same_pad(current, kernel.shape[:2], strides, dilation)",
-            "    current = tf.nn.conv2d(current, kernel, strides=[1, strides[0], strides[1], 1], dilations=[1, dilation[0], dilation[1], 1], padding='VALID' if padding == 'same' else padding.upper())",
+            "    operation = functools.partial(tf.nn.conv2d, strides=[1, strides[0], strides[1], 1], dilations=[1, dilation[0], dilation[1], 1], padding='VALID')",
+            "    current = _grouped(operation, current, kernel, groups)",
             "    if bias is not None: current = tf.nn.bias_add(current, bias)",
             "    return tf.transpose(current, [0, 3, 1, 2]) if channels_first else current",
             "",
@@ -511,11 +556,9 @@ class NativeTensorFlowSourceExporter(SourceExporter):
             "    channels_first = data_format == 'channels_first'",
             "    current = tf.transpose(value, [0, 2, 3, 4, 1]) if channels_first else value",
             "    stride_value = [1, strides[0], strides[1], strides[2], 1]",
-            "    dilation_value = [1, dilation[0], dilation[1], dilation[2], 1]",
-            "    if groups == 1:",
-            "        current = tf.nn.conv3d(current, kernel, strides=stride_value, dilations=dilation_value, padding=padding.upper(), data_format='NDHWC')",
-            "    else:",
-            "        current = tf.concat([tf.nn.conv3d(part, kernel_part, strides=stride_value, dilations=dilation_value, padding=padding.upper(), data_format='NDHWC') for part, kernel_part in zip(tf.split(current, groups, axis=4), tf.split(kernel, groups, axis=4))], axis=4)",
+            "    kernel = _dilate_kernel(kernel, dilation)",
+            "    operation = functools.partial(tf.nn.conv3d, strides=stride_value, padding=padding.upper(), data_format='NDHWC')",
+            "    current = _grouped(operation, current, kernel, groups)",
             "    if bias is not None: current = tf.nn.bias_add(current, bias, data_format='NDHWC')",
             "    return tf.transpose(current, [0, 4, 1, 2, 3]) if channels_first else current",
             "",
@@ -525,7 +568,7 @@ class NativeTensorFlowSourceExporter(SourceExporter):
             "    if dimensions == 1:",
             "        current = tf.transpose(value, [0, 2, 1]) if channels_first else value",
             "        current = tf.expand_dims(current, axis=1)",
-            "        current = tf.raw_ops.DepthwiseConv2dNative(input=current, filter=kernel[None, ...], strides=[1, 1, strides[0], 1], dilations=[1, 1, dilation[0], 1], padding=padding.upper())",
+            "        current = tf.raw_ops.DepthwiseConv2dNative(input=current, filter=kernel[None, ...], strides=[1, strides[0], strides[0], 1], dilations=[1, 1, dilation[0], 1], padding=padding.upper())",
             "        current = tf.squeeze(current, axis=1)",
             "        if bias is not None: current = tf.nn.bias_add(current, bias, data_format='NWC')",
             "        return tf.transpose(current, [0, 2, 1]) if channels_first else current",
@@ -539,26 +582,21 @@ class NativeTensorFlowSourceExporter(SourceExporter):
             "    current = _depthwise(value, depthwise_kernel, None, strides, dilation, padding, data_format, dimensions)",
             "    if dimensions == 1:",
             "        return _conv1d(current, pointwise_kernel, bias, 1, 1, 'valid', data_format, 1)",
-            "    return _conv2d(current, pointwise_kernel, bias, (1, 1), (1, 1), 'valid', data_format)",
+            "    return _conv2d(current, pointwise_kernel, bias, (1, 1), (1, 1), 'valid', data_format, 1)",
             "",
             "",
-            "def _transposed(value, kernel, bias, filters, strides, dilation, padding, output_padding, data_format, dimensions):",
+            "def _transposed(value, kernel, bias, filters, strides, dilation, crops, data_format, dimensions):",
             "    channels_first = data_format == 'channels_first'",
             "    if channels_first:",
             "        value = tf.transpose(value, [0, *range(2, dimensions + 2), 1])",
+            "    kernel = _dilate_kernel(kernel, dilation)",
             "    input_shape = tf.shape(value)",
-            "    output_spatial = []",
-            "    for index in range(dimensions):",
-            "        effective_kernel = dilation[index] * (kernel.shape[index] - 1) + 1",
-            "        output_size = input_shape[index + 1] * strides[index] if padding == 'same' else (input_shape[index + 1] - 1) * strides[index] + effective_kernel",
-            "        if output_padding is not None: output_size = output_size + output_padding[index]",
-            "        output_spatial.append(output_size)",
-            "    output_shape = tf.stack([input_shape[0], *output_spatial, filters])",
+            "    sizes = [(input_shape[index + 1] - 1) * strides[index] + kernel.shape[index] + max(0, -crops[index][1]) for index in range(dimensions)]",
+            "    data_name = {1: 'NWC', 2: 'NHWC', 3: 'NDHWC'}[dimensions]",
             "    operation = getattr(tf.nn, f'conv{dimensions}d_transpose')",
-            "    strides_value = strides[0] if dimensions == 1 else [1, *strides, 1]",
-            "    dilation_value = dilation[0] if dimensions == 1 else [1, *dilation, 1]",
-            "    current = operation(value, kernel, output_shape=output_shape, strides=strides_value, padding=padding.upper(), dilations=dilation_value, data_format={1: 'NWC', 2: 'NHWC', 3: 'NDHWC'}[dimensions])",
-            "    if bias is not None: current = tf.nn.bias_add(current, bias, data_format={1: 'NWC', 2: 'NHWC', 3: 'NDHWC'}[dimensions])",
+            "    current = operation(value, kernel, output_shape=tf.stack([input_shape[0], *sizes, filters]), strides=strides, padding='VALID', data_format=data_name)",
+            "    current = current[(slice(None), *(slice(left, size - max(0, right)) for size, (left, right) in zip(sizes, crops)), slice(None))]",
+            "    if bias is not None: current = tf.nn.bias_add(current, bias, data_format=data_name)",
             "    if channels_first: current = tf.transpose(current, [0, dimensions + 1, *range(1, dimensions + 1)])",
             "    return current",
             "",
@@ -577,10 +615,8 @@ class NativeTensorFlowSourceExporter(SourceExporter):
             "    channels_first = data_format == 'channels_first'",
             "    current = tf.transpose(value, [0, 2, 1]) if channels_first else value",
             "    if padding == 'same': current = _same_pad_1d(current, kernel.shape[0], stride, dilation)",
-            "    if groups == 1:",
-            "        current = tf.nn.conv1d(current, kernel, stride=stride, dilations=dilation, padding='VALID' if padding == 'same' else padding.upper(), data_format='NWC')",
-            "    else:",
-            "        current = tf.concat([tf.nn.conv1d(part, kernel_part, stride=stride, dilations=dilation, padding='VALID' if padding == 'same' else padding.upper(), data_format='NWC') for part, kernel_part in zip(tf.split(current, groups, axis=2), tf.split(kernel, groups, axis=2))], axis=2)",
+            "    operation = functools.partial(tf.nn.conv1d, stride=stride, dilations=dilation, padding='VALID', data_format='NWC')",
+            "    current = _grouped(operation, current, kernel, groups)",
             "    if bias is not None: current = tf.nn.bias_add(current, bias, data_format='NWC')",
             "    return tf.transpose(current, [0, 2, 1]) if channels_first else current",
             "",
@@ -662,12 +698,14 @@ class NativeTensorFlowSourceExporter(SourceExporter):
             "def _gru(value, kernel, bias, units, return_sequences):",
             "    initial = tf.zeros([tf.shape(value)[0], units], value.dtype)",
             "    def step(hidden, current):",
-            "        gates = tf.matmul(tf.concat([current, hidden], axis=-1), kernel)",
-            "        if bias is not None: gates = gates + bias",
-            "        update_gate, reset_gate, candidate = tf.split(gates, 3, axis=-1)",
-            "        update_gate = tf.sigmoid(update_gate)",
-            "        reset_gate = tf.sigmoid(reset_gate)",
-            "        candidate = tf.tanh(candidate + reset_gate * hidden)",
+            "        projected = tf.matmul(current, kernel[:-units])",
+            "        recurrent = tf.matmul(hidden, kernel[-units:])",
+            "        if bias is not None: projected, recurrent = projected + bias[0], recurrent + bias[1]",
+            "        update_input, reset_input, candidate_input = tf.split(projected, 3, axis=-1)",
+            "        update_state, reset_state, candidate_state = tf.split(recurrent, 3, axis=-1)",
+            "        update_gate = tf.sigmoid(update_input + update_state)",
+            "        reset_gate = tf.sigmoid(reset_input + reset_state)",
+            "        candidate = tf.tanh(candidate_input + reset_gate * candidate_state)",
             "        return (1.0 - update_gate) * candidate + update_gate * hidden",
             "    hidden_sequence = tf.scan(step, tf.transpose(value, [1, 0, 2]), initializer=initial)",
             "    sequence = tf.transpose(hidden_sequence, [1, 0, 2])",
@@ -693,15 +731,15 @@ class NativeTensorFlowSourceExporter(SourceExporter):
             "",
             "",
             "def _bidirectional(value, cell, forward_kernel, forward_bias, backward_kernel, backward_bias, units, merge_mode, return_sequences):",
-            "    forward = _recurrent(value, cell, forward_kernel, forward_bias, units, True)",
-            "    backward = _recurrent(tf.reverse(value, axis=[1]), cell, backward_kernel, backward_bias, units, True)",
-            "    backward = tf.reverse(backward, axis=[1])",
+            "    forward = _recurrent(value, cell, forward_kernel, forward_bias, units, return_sequences)",
+            "    backward = _recurrent(tf.reverse(value, axis=[1]), cell, backward_kernel, backward_bias, units, return_sequences)",
+            "    if return_sequences: backward = tf.reverse(backward, axis=[1])",
             "    if merge_mode == 'sum': merged = forward + backward",
             "    elif merge_mode == 'mul': merged = forward * backward",
             "    elif merge_mode == 'ave': merged = (forward + backward) / 2.0",
             "    elif merge_mode == 'concat': merged = tf.concat([forward, backward], axis=-1)",
             "    else: raise ValueError(f'Unsupported bidirectional merge mode: {merge_mode}')",
-            "    return merged if return_sequences else merged[:, -1, :]",
+            "    return merged",
             "",
             "",
             "def _sinusoidal_encoding(value):",
@@ -733,6 +771,23 @@ class NativeTensorFlowSourceExporter(SourceExporter):
             "    if output_bias is not None: result = result + output_bias",
             "    if output_shape is not None: result = tf.reshape(result, [tf.shape(result)[0], tf.shape(result)[1], *output_shape])",
             "    return result",
+            "",
+            "",
+            "def _glorot_uniform(shape):",
+            "    receptive = functools.reduce(lambda left, right: left * right, shape[:-2], 1)",
+            "    limit = (6.0 / (receptive * (shape[-2] + shape[-1]))) ** 0.5",
+            "    return tf.random.uniform(shape, -limit, limit)",
+            "",
+            "",
+            "def _recurrent_kernel(input_size, units, gates):",
+            "    orthogonal, _ = tf.linalg.qr(tf.random.normal([units * gates, units]))",
+            "    return tf.concat([_glorot_uniform([input_size, units * gates]), tf.transpose(orthogonal)], axis=0)",
+            "",
+            "",
+            "def _recurrent_bias(cell, units):",
+            "    if cell == 'gru': return tf.zeros([2, 3 * units], tf.float32)",
+            "    if cell == 'lstm': return tf.concat([tf.zeros([units]), tf.ones([units]), tf.zeros([2 * units])], axis=0)",
+            "    return tf.zeros([units], tf.float32)",
             "",
             "",
             "def _initialize(shape, initializer, dtype):",
@@ -873,7 +928,7 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                     )
                 units = int(params.get("units", 32))
                 lines.append(
-                    f"        self.{name}_kernel = tf.Variable(tf.zeros([{input_features}, {units}], tf.float32), name={name + '_kernel'!r})"
+                    f"        self.{name}_kernel = tf.Variable(_glorot_uniform([{input_features}, {units}]), name={name + '_kernel'!r})"
                 )
                 if bool(params.get("use_bias", True)):
                     lines.append(
@@ -885,7 +940,7 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                 vocab = int(params.get("vocabulary_size", 10000))
                 dim = int(params.get("embedding_dim", 128))
                 lines.append(
-                    f"        self.{name}_table = tf.Variable(tf.zeros([{vocab}, {dim}], tf.float32), name={name + '_table'!r})"
+                    f"        self.{name}_table = tf.Variable(tf.random.uniform([{vocab}, {dim}], -0.05, 0.05), name={name + '_table'!r})"
                 )
             elif definition == "layer.batch_norm":
                 if source_spec is None:
@@ -902,6 +957,12 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                 lines.append(f"        self.{name}_axis = {axis}")
                 lines.append(
                     f"        self.{name}_epsilon = {float(params.get('epsilon', 0.001))!r}"
+                )
+                lines.append(
+                    f"        self.{name}_moving_mean = tf.Variable(tf.zeros([{channels}], tf.float32), trainable=False, name={name + '_moving_mean'!r})"
+                )
+                lines.append(
+                    f"        self.{name}_moving_variance = tf.Variable(tf.ones([{channels}], tf.float32), trainable=False, name={name + '_moving_variance'!r})"
                 )
                 lines.append(
                     f"        self.{name}_gamma = tf.Variable(tf.ones([{channels}], tf.float32), name={name + '_gamma'!r})"
@@ -961,7 +1022,7 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                         "TensorFlow Conv3D channels and filters must be divisible by groups"
                     )
                 lines.append(
-                    f"        self.{name}_kernel = tf.Variable(tf.zeros([{kernel_size[0]}, {kernel_size[1]}, {kernel_size[2]}, {input_channels // groups}, {filters}], tf.float32), name={name + '_kernel'!r})"
+                    f"        self.{name}_kernel = tf.Variable(_glorot_uniform([{kernel_size[0]}, {kernel_size[1]}, {kernel_size[2]}, {input_channels // groups}, {filters}]), name={name + '_kernel'!r})"
                 )
                 lines.append(
                     f"        self.{name}_bias = tf.Variable(tf.zeros([{filters}], tf.float32), name={name + '_bias'!r})"
@@ -991,7 +1052,7 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                 depth_multiplier = int(params.get("depth_multiplier", 1))
                 kernel_shape = (*kernel_size, input_channels, depth_multiplier)
                 lines.append(
-                    f"        self.{name}_depthwise_kernel = tf.Variable(tf.zeros({kernel_shape!r}, tf.float32), name={name + '_depthwise_kernel'!r})"
+                    f"        self.{name}_depthwise_kernel = tf.Variable(_glorot_uniform({kernel_shape!r}), name={name + '_depthwise_kernel'!r})"
                 )
                 output_channels = input_channels * depth_multiplier
                 lines.append(
@@ -1025,10 +1086,10 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                 depthwise_shape = (*kernel_size, input_channels, depth_multiplier)
                 pointwise_shape = (*([1] * dimensions), depth_channels, filters)
                 lines.append(
-                    f"        self.{name}_depthwise_kernel = tf.Variable(tf.zeros({depthwise_shape!r}, tf.float32), name={name + '_depthwise_kernel'!r})"
+                    f"        self.{name}_depthwise_kernel = tf.Variable(_glorot_uniform({depthwise_shape!r}), name={name + '_depthwise_kernel'!r})"
                 )
                 lines.append(
-                    f"        self.{name}_pointwise_kernel = tf.Variable(tf.zeros({pointwise_shape!r}, tf.float32), name={name + '_pointwise_kernel'!r})"
+                    f"        self.{name}_pointwise_kernel = tf.Variable(_glorot_uniform({pointwise_shape!r}), name={name + '_pointwise_kernel'!r})"
                 )
                 lines.append(
                     f"        self.{name}_bias = tf.Variable(tf.zeros([{filters}], tf.float32), name={name + '_bias'!r})"
@@ -1057,7 +1118,7 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                 )
                 filters = int(params.get("filters", 32))
                 lines.append(
-                    f"        self.{name}_kernel = tf.Variable(tf.zeros({(*kernel_size, filters, input_channels)!r}, tf.float32), name={name + '_kernel'!r})"
+                    f"        self.{name}_kernel = tf.Variable(_glorot_uniform({(*kernel_size, filters, input_channels)!r}), name={name + '_kernel'!r})"
                 )
                 lines.append(
                     f"        self.{name}_bias = tf.Variable(tf.zeros([{filters}], tf.float32), name={name + '_bias'!r})"
@@ -1085,7 +1146,7 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                     )
                 kernel = int(cast(int, kernel_size[0]))
                 lines.append(
-                    f"        self.{name}_kernel = tf.Variable(tf.zeros([{kernel}, {input_channels // groups}, {filters}], tf.float32), name={name + '_kernel'!r})"
+                    f"        self.{name}_kernel = tf.Variable(_glorot_uniform([{kernel}, {input_channels // groups}, {filters}]), name={name + '_kernel'!r})"
                 )
                 lines.append(
                     f"        self.{name}_bias = tf.Variable(tf.zeros([{filters}], tf.float32), name={name + '_bias'!r})"
@@ -1103,12 +1164,10 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                         f"TensorFlow Conv2D node {node.id} requires known input channels"
                     )
                 groups = int(params.get("groups", 1))
-                if groups != 1:
-                    raise ValueError("Native TensorFlow Conv2D currently supports groups=1 only")
                 kernel_size = self._spatial_tuple(params, "kernel_size", [3, 3])
                 filters = int(params.get("filters", 32))
                 lines.append(
-                    f"        self.{name}_kernel = tf.Variable(tf.zeros([{kernel_size[0]}, {kernel_size[1]}, {input_channels}, {filters}], tf.float32), name={name + '_kernel'!r})"
+                    f"        self.{name}_kernel = tf.Variable(_glorot_uniform([{kernel_size[0]}, {kernel_size[1]}, {input_channels // groups}, {filters}]), name={name + '_kernel'!r})"
                 )
                 lines.append(
                     f"        self.{name}_bias = tf.Variable(tf.zeros([{filters}], tf.float32), name={name + '_bias'!r})"
@@ -1174,20 +1233,20 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                 bias = bool(params.get("use_bias", True))
                 if definition == "recurrent.simple_rnn":
                     lines.append(
-                        f"        self.{name}_kernel = tf.Variable(tf.zeros([{input_size + units}, {units}], tf.float32), name={name + '_kernel'!r})"
+                        f"        self.{name}_kernel = tf.Variable(_recurrent_kernel({input_size}, {units}, 1), name={name + '_kernel'!r})"
                     )
                     lines.append(
-                        f"        self.{name}_bias = tf.Variable(tf.zeros([{units}], tf.float32), name={name + '_bias'!r})"
+                        f"        self.{name}_bias = tf.Variable(_recurrent_bias('simple_rnn', {units}), name={name + '_bias'!r})"
                         if bias
                         else f"        self.{name}_bias = None"
                     )
                 elif definition == "recurrent.bidirectional":
                     for direction in ("forward", "backward"):
                         lines.append(
-                            f"        self.{name}_{direction}_kernel = tf.Variable(tf.zeros([{input_size + units}, {units * gate_count}], tf.float32), name={name + '_' + direction + '_kernel'!r})"
+                            f"        self.{name}_{direction}_kernel = tf.Variable(_recurrent_kernel({input_size}, {units}, {gate_count}), name={name + '_' + direction + '_kernel'!r})"
                         )
                         lines.append(
-                            f"        self.{name}_{direction}_bias = tf.Variable(tf.zeros([{units * gate_count}], tf.float32), name={name + '_' + direction + '_bias'!r})"
+                            f"        self.{name}_{direction}_bias = tf.Variable(_recurrent_bias({cell!r}, {units}), name={name + '_' + direction + '_bias'!r})"
                             if bias
                             else f"        self.{name}_{direction}_bias = None"
                         )
@@ -1198,10 +1257,10 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                     layer_input_size = input_size
                     for layer_index in range(layers):
                         lines.append(
-                            f"        self.{name}_layer{layer_index}_kernel = tf.Variable(tf.zeros([{layer_input_size + units}, {units * gate_count}], tf.float32), name={name + '_layer' + str(layer_index) + '_kernel'!r})"
+                            f"        self.{name}_layer{layer_index}_kernel = tf.Variable(_recurrent_kernel({layer_input_size}, {units}, {gate_count}), name={name + '_layer' + str(layer_index) + '_kernel'!r})"
                         )
                         lines.append(
-                            f"        self.{name}_layer{layer_index}_bias = tf.Variable(tf.zeros([{units * gate_count}], tf.float32), name={name + '_layer' + str(layer_index) + '_bias'!r})"
+                            f"        self.{name}_layer{layer_index}_bias = tf.Variable(_recurrent_bias({cell!r}, {units}), name={name + '_layer' + str(layer_index) + '_bias'!r})"
                             if bias
                             else f"        self.{name}_layer{layer_index}_bias = None"
                         )
@@ -1273,16 +1332,16 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                             output_width,
                         ) in projection_shapes.items():
                             lines.append(
-                                f"        self.{prefix}_{attention_kind}_{projection}_kernel = tf.Variable(tf.zeros([{input_dimension}, {output_width}], tf.float32), name={prefix + '_' + attention_kind + '_' + projection + '_kernel'!r})"
+                                f"        self.{prefix}_{attention_kind}_{projection}_kernel = tf.Variable(_glorot_uniform([{input_dimension}, {output_width}]), name={prefix + '_' + attention_kind + '_' + projection + '_kernel'!r})"
                             )
                             lines.append(
                                 f"        self.{prefix}_{attention_kind}_{projection}_bias = tf.Variable(tf.zeros([{output_width}], tf.float32), name={prefix + '_' + attention_kind + '_' + projection + '_bias'!r})"
                             )
                     lines.extend(
                         [
-                            f"        self.{prefix}_expand_kernel = tf.Variable(tf.zeros([{query_dimension}, {hidden_dimension}], tf.float32), name={prefix + '_expand_kernel'!r})",
+                            f"        self.{prefix}_expand_kernel = tf.Variable(_glorot_uniform([{query_dimension}, {hidden_dimension}]), name={prefix + '_expand_kernel'!r})",
                             f"        self.{prefix}_expand_bias = tf.Variable(tf.zeros([{hidden_dimension}], tf.float32), name={prefix + '_expand_bias'!r})",
-                            f"        self.{prefix}_project_kernel = tf.Variable(tf.zeros([{hidden_dimension}, {query_dimension}], tf.float32), name={prefix + '_project_kernel'!r})",
+                            f"        self.{prefix}_project_kernel = tf.Variable(_glorot_uniform([{hidden_dimension}, {query_dimension}]), name={prefix + '_project_kernel'!r})",
                             f"        self.{prefix}_project_bias = tf.Variable(tf.zeros([{query_dimension}], tf.float32), name={prefix + '_project_bias'!r})",
                         ]
                     )
@@ -1319,9 +1378,9 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                 hidden_dimension = input_dimension * int(params.get("ffn_multiplier", 4))
                 lines.extend(
                     [
-                        f"        self.{name}_expand_kernel = tf.Variable(tf.zeros([{input_dimension}, {hidden_dimension}], tf.float32), name={name + '_expand_kernel'!r})",
+                        f"        self.{name}_expand_kernel = tf.Variable(_glorot_uniform([{input_dimension}, {hidden_dimension}]), name={name + '_expand_kernel'!r})",
                         f"        self.{name}_expand_bias = tf.Variable(tf.zeros([{hidden_dimension}], tf.float32), name={name + '_expand_bias'!r})",
-                        f"        self.{name}_project_kernel = tf.Variable(tf.zeros([{hidden_dimension}, {input_dimension}], tf.float32), name={name + '_project_kernel'!r})",
+                        f"        self.{name}_project_kernel = tf.Variable(_glorot_uniform([{hidden_dimension}, {input_dimension}]), name={name + '_project_kernel'!r})",
                         f"        self.{name}_project_bias = tf.Variable(tf.zeros([{input_dimension}], tf.float32), name={name + '_project_bias'!r})",
                     ]
                 )
@@ -1378,7 +1437,7 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                 }
                 for projection, (input_dimension, output_width) in projection_shapes.items():
                     lines.append(
-                        f"        self.{name}_{projection}_kernel = tf.Variable(tf.zeros([{input_dimension}, {output_width}], tf.float32), name={name + '_' + projection + '_kernel'!r})"
+                        f"        self.{name}_{projection}_kernel = tf.Variable(_glorot_uniform([{input_dimension}, {output_width}]), name={name + '_' + projection + '_kernel'!r})"
                     )
                     lines.append(
                         f"        self.{name}_{projection}_bias = tf.Variable(tf.zeros([{output_width}], tf.float32), name={name + '_' + projection + '_bias'!r})"
@@ -1403,10 +1462,10 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                 units = int(params.get("units", 64))
                 gate_count = 4 if definition == "recurrent.lstm" else 3
                 lines.append(
-                    f"        self.{name}_kernel = tf.Variable(tf.zeros([{input_size + units}, {units * gate_count}], tf.float32), name={name + '_kernel'!r})"
+                    f"        self.{name}_kernel = tf.Variable(_recurrent_kernel({input_size}, {units}, {gate_count}), name={name + '_kernel'!r})"
                 )
                 lines.append(
-                    f"        self.{name}_bias = tf.Variable(tf.zeros([{units * gate_count}], tf.float32), name={name + '_bias'!r})"
+                    f"        self.{name}_bias = tf.Variable(_recurrent_bias({definition.removeprefix('recurrent.')!r}, {units}), name={name + '_bias'!r})"
                     if bool(params.get("use_bias", True))
                     else f"        self.{name}_bias = None"
                 )
@@ -1600,7 +1659,7 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                 broadcast = [1] * rank
                 broadcast[axis] = channels
                 lines.append(
-                    f"        {name} = {source} / tf.sqrt(tf.cast(1.0 + self.{name}_epsilon, {source}.dtype))"
+                    f"        {name} = ({source} - tf.reshape(self.{name}_moving_mean, {broadcast!r})) / tf.sqrt(tf.reshape(self.{name}_moving_variance, {broadcast!r}) + self.{name}_epsilon)"
                 )
                 lines.append(
                     f"        if self.{name}_gamma is not None: {name} = {name} * tf.reshape(self.{name}_gamma, {broadcast!r})"
@@ -1610,10 +1669,18 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                 )
             elif definition == "layer.layer_norm":
                 lines.append(
-                    f"        {name}_mean, {name}_variance = tf.nn.moments({source}, axes=self.{name}_axes, keepdims=True)"
+                    f"        {name}_centered = {source} - tf.reduce_mean({source}, axis=self.{name}_axes, keepdims=True)"
+                )
+                # tf.nn.moments would let the graph optimizer fuse this into a CPU kernel
+                # that only accepts a one-dimensional scale.
+                lines.append(
+                    f"        {name} = {name}_centered / tf.sqrt(tf.reduce_mean(tf.square({name}_centered), axis=self.{name}_axes, keepdims=True) + self.{name}_epsilon)"
                 )
                 lines.append(
-                    f"        {name} = tf.nn.batch_normalization({source}, {name}_mean, {name}_variance, self.{name}_beta, self.{name}_gamma, self.{name}_epsilon)"
+                    f"        if self.{name}_gamma is not None: {name} = {name} * tf.reshape(self.{name}_gamma, self.{name}_broadcast)"
+                )
+                lines.append(
+                    f"        if self.{name}_beta is not None: {name} = {name} + tf.reshape(self.{name}_beta, self.{name}_broadcast)"
                 )
             elif definition == "conv.conv1d":
                 kernel_size = int(params.get("kernel_size", [3])[0])
@@ -1682,23 +1749,14 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                     lines.append(f"        {name} = _activation({name}, {activation!r})")
             elif definition == "conv.transposed":
                 dimensions = int(params.get("dimensions", 2))
-                strides = self._spatial_values(params, "strides", dimensions, [1] * dimensions)
-                dilation = self._spatial_values(
-                    params, "dilation_rate", dimensions, [1] * dimensions
-                )
-                padding = str(params.get("padding", "valid"))
+                spatial = self._transposed_values(params, dimensions)
+                strides = tuple(values["stride"] for values in spatial)
+                dilation = tuple(values["dilation"] for values in spatial)
+                crops = tuple(transposed_crop(**values) for values in spatial)
                 data_format = str(params.get("data_format", "channels_last"))
-                output_padding_value = params.get("output_padding")
-                output_padding = (
-                    None
-                    if output_padding_value is None
-                    else self._spatial_nonnegative(
-                        params, "output_padding", dimensions, [0] * dimensions
-                    )
-                )
                 filters = int(params.get("filters", 32))
                 lines.append(
-                    f"        {name} = _transposed({source}, self.{name}_kernel, self.{name}_bias, {filters!r}, {strides!r}, {dilation!r}, {padding!r}, {output_padding!r}, {data_format!r}, {dimensions!r})"
+                    f"        {name} = _transposed({source}, self.{name}_kernel, self.{name}_bias, {filters!r}, {strides!r}, {dilation!r}, {crops!r}, {data_format!r}, {dimensions!r})"
                 )
                 activation = str(params.get("activation", "linear"))
                 if activation != "linear":
@@ -1831,7 +1889,7 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                         lines.append(
                             f"        {ffn_input} = _layer_norm({attention_residual}, self.{prefix}_{norm_name}_gamma, self.{prefix}_{norm_name}_beta)"
                         )
-                        current_cross = attention_residual
+                        current_cross = attention_residual if pre_norm else ffn_input
                     else:
                         self_input = f"{prefix}_self_input"
                         if pre_norm:

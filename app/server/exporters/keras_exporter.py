@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import Any, cast
 
+from common.catalogs.defaults import graph_with_default_parameters
 from common.catalogs.loader import NodeCatalog, get_node_catalog
 from common.catalogs.operation_emitter import emit_operation_source
 from domain.compilation import CanonicalModelIR
@@ -103,6 +104,16 @@ class KerasSourceExporter(SourceExporter):
             if value is not None:
                 resolved[key] = value
         return ", ".join(f"{key}={value!r}" for key, value in resolved.items())
+
+    # -------------------------------------------------------------------------
+    @staticmethod
+    def _spatial_call(layer: str, source: str, parameters: dict[str, Any], dimensions: int) -> str:
+        """Keras 1-D padding, cropping and upsampling only accept channels-last input."""
+
+        if dimensions > 1 or parameters.get("data_format", "channels_last") == "channels_last":
+            return f"{layer}({source})"
+        swap = "layers.Permute((2, 1))"
+        return f"{swap}({layer}({swap}({source})))"
 
     # -------------------------------------------------------------------------
     @classmethod
@@ -354,6 +365,7 @@ class KerasSourceExporter(SourceExporter):
     ) -> str:
         catalog = catalog or get_node_catalog()
         compilation_catalog = compilation_catalog or get_compilation_catalog()
+        graph = graph_with_default_parameters(graph, catalog)
         nodes = {node.id: node for node in graph.nodes}
         backend = (
             "torch"
@@ -419,7 +431,26 @@ class KerasSourceExporter(SourceExporter):
                     "        return cls(inner_model=inner_model, **config)",
                 ]
             )
-        if any(node.definition_id == "transformer.positional_encoding" for node in graph.nodes):
+        encoding_modes = {
+            node.parameters.get("mode", "sinusoidal")
+            for node in graph.nodes
+            if node.definition_id == "transformer.positional_encoding"
+        }
+        if "learned" in encoding_modes:
+            lines.extend(
+                [
+                    "",
+                    "",
+                    "@keras.saving.register_keras_serializable(package='NeuroWeave')",
+                    "class LearnedPositionalEncoding(layers.Layer):",
+                    "    def build(self, input_shape):",
+                    "        self.embedding = self.add_weight(name='embedding', shape=tuple(input_shape[1:]), initializer='zeros')",
+                    "",
+                    "    def call(self, inputs):",
+                    "        return inputs + keras.ops.cast(self.embedding, inputs.dtype)[None, :, :]",
+                ]
+            )
+        if "sinusoidal" in encoding_modes:
             lines.extend(
                 [
                     "",
@@ -1212,11 +1243,12 @@ class KerasSourceExporter(SourceExporter):
                 )
             elif definition == "conv.upsampling":
                 dimensions = int(parameters.get("dimensions", 2))
+                size = parameters.get("size", [2] * dimensions)
                 kwargs = self._constructor_kwargs(
                     parameters,
                     graph,
                     {
-                        "size": parameters.get("size", [2] * dimensions),
+                        "size": size[0] if dimensions == 1 else size,
                         "name": node.id,
                     },
                 )
@@ -1228,21 +1260,28 @@ class KerasSourceExporter(SourceExporter):
                     kwargs = (
                         f"{kwargs}, interpolation={parameters.get('interpolation', 'nearest')!r}"
                     )
-                lines.append(f"    {variable} = layers.UpSampling{dimensions}D({kwargs})({source})")
+                layer = f"layers.UpSampling{dimensions}D({kwargs})"
+                lines.append(
+                    f"    {variable} = {self._spatial_call(layer, source, parameters, dimensions)}"
+                )
             elif definition in {"conv.padding", "conv.cropping"}:
                 dimensions = int(parameters.get("dimensions", 2))
                 prefix = "ZeroPadding" if definition == "conv.padding" else "Cropping"
                 key = "padding" if definition == "conv.padding" else "cropping"
+                pairs = parameters[key]
                 kwargs = self._constructor_kwargs(
                     parameters,
                     graph,
-                    {key: parameters.get(key), "name": node.id},
+                    {key: pairs[0] if dimensions == 1 else pairs, "name": node.id},
                 )
                 if dimensions > 1:
                     kwargs = (
                         f"{kwargs}, data_format={parameters.get('data_format', 'channels_last')!r}"
                     )
-                lines.append(f"    {variable} = layers.{prefix}{dimensions}D({kwargs})({source})")
+                layer = f"layers.{prefix}{dimensions}D({kwargs})"
+                lines.append(
+                    f"    {variable} = {self._spatial_call(layer, source, parameters, dimensions)}"
+                )
             elif definition == "recurrent.simple_rnn":
                 layer_name, kwargs = self._recurrent_kwargs(
                     parameters,
@@ -1369,6 +1408,12 @@ class KerasSourceExporter(SourceExporter):
                 lines.append(
                     f"    {variable} = layers.Concatenate(axis={parameters.get('axis', -1)!r}, name={node.id!r})([{', '.join(inputs)}])"
                 )
+            elif (
+                definition == "transformer.positional_encoding"
+                and parameters.get("mode") == "learned"
+            ):
+                kwargs = self._constructor_kwargs(parameters, graph, {"name": node.id})
+                lines.append(f"    {variable} = LearnedPositionalEncoding({kwargs})({source})")
             elif definition == "transformer.positional_encoding":
                 lines.append(
                     f"    {variable} = SinusoidalPositionalEncoding(sequence_length={source}.shape[1], feature_dim={source}.shape[2], name={node.id!r})({source})"

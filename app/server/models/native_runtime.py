@@ -39,7 +39,14 @@ class NativeModelHandle:
     # -------------------------------------------------------------------------
     def parameter_count(self) -> int:
         if self.backend is ExecutionBackend.PYTORCH:
-            return int(sum(int(parameter.numel()) for parameter in self.model.parameters()))
+            running_statistics = [
+                buffer
+                for name, buffer in self.model.named_buffers()
+                if name.endswith(("running_mean", "running_var"))
+            ]
+            return sum(
+                int(value.numel()) for value in [*self.model.parameters(), *running_statistics]
+            )
         if self.backend is ExecutionBackend.TENSORFLOW:
             return int(sum(_shape_product(variable.shape) for variable in self.model.variables))
         return int(sum(_array_size(value) for value in _flatten_jax_variables(self.variables)))
@@ -309,9 +316,9 @@ def _initialize_tensorflow_parameters(model: Any, seed: int) -> None:
 
     for index, variable in enumerate(model.variables):
         name = str(getattr(variable, "name", "")).lower()
-        if any(token in name for token in ("bias", "beta")):
+        if any(token in name for token in ("bias", "beta", "moving_mean")):
             variable.assign(tf.zeros_like(variable))
-        elif "gamma" in name:
+        elif "gamma" in name or "moving_variance" in name:
             variable.assign(tf.ones_like(variable))
         else:
             fan_in = max(int(variable.shape[0]) if variable.shape.rank else 1, 1)

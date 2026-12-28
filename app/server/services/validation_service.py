@@ -222,6 +222,8 @@ def _shape_error_context(
     graph: ModelGraph,
     catalog: NodeCatalog,
     error: ShapeInferenceError | ValueError,
+    execution_backend: ExecutionBackend,
+    keras_enabled: bool,
 ) -> tuple[str | None, str | None]:
     """Locate the first node that fails so diagnostics can identify its cause."""
 
@@ -235,7 +237,9 @@ def _shape_error_context(
     for index, node_id in enumerate(order):
         prefix_ids = set(order[: index + 1])
         try:
-            infer_shapes(_graph_subset(graph, prefix_ids), catalog)
+            infer_shapes(
+                _graph_subset(graph, prefix_ids), catalog, execution_backend, keras_enabled
+            )
         except (ShapeInferenceError, ValueError) as prefix_error:
             manifest = None
             with suppress(KeyError, AttributeError):
@@ -774,7 +778,11 @@ class ValidationService:
                             keras_enabled=keras_enabled,
                         )
                     )
-                if parameter.type == "shape" and isinstance(value, list):
+                if (
+                    parameter.type == "shape"
+                    and isinstance(value, list)
+                    and parameter.constraints.get("item_min") != 0
+                ):
                     dimensions = cast(list[Any], value)
                     invalid_dimensions = [
                         dimension
@@ -1237,7 +1245,9 @@ class ValidationService:
             for item in diagnostics
         ):
             try:
-                shape_summaries = infer_shapes(graph, self._catalog)
+                shape_summaries = infer_shapes(
+                    graph, self._catalog, execution_backend, keras_enabled
+                )
                 shape_by_port = {
                     (summary.node_id, port_id): spec
                     for summary in shape_summaries
@@ -1307,9 +1317,7 @@ class ValidationService:
                 )
             except (ShapeInferenceError, ValueError) as exc:
                 shape_error_node_id, shape_error_parameter_id = _shape_error_context(
-                    graph,
-                    self._catalog,
-                    exc,
+                    graph, self._catalog, exc, execution_backend, keras_enabled
                 )
                 shape_error_node = nodes.get(shape_error_node_id) if shape_error_node_id else None
                 shape_error_message = str(exc)

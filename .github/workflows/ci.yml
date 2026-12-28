@@ -144,8 +144,8 @@ jobs:
           NEURO_WEAVE_REQUIRED_NATIVE_BACKEND: ${{ matrix.backend }}
         run: >-
           uv run --project app/server python -m pytest
-          app/tests/test_native_backend_parity.py -q
-          -k "native_dense_values_are_deterministic_across_frameworks or native_representative_cases or native_multi_input_multi_output_signatures_match"
+          app/tests/test_native_backend_parity.py app/tests/test_node_correctness.py -q
+          -k "native_dense_values_are_deterministic_across_frameworks or native_representative_cases or native_multi_input_multi_output_signatures_match or test_node_correctness"
       - name: Keras worker compilation
         env:
           KERAS_BACKEND: ${{ matrix.keras }}
