@@ -1,13 +1,15 @@
 # Copyright © 2026 Thomas Virdis
 # Licensed under the MIT License.
 
+# pyright: reportUnknownLambdaType=false, reportUnknownArgumentType=false, reportUnknownMemberType=false
+
 """Compare the values computed by every native backend with the Keras reference."""
 
 from __future__ import annotations
 
 import importlib
 from collections.abc import Callable
-from math import prod
+from math import erf, prod
 from typing import Any
 
 import numpy as np
@@ -98,7 +100,8 @@ def _keras_output(
     for variable, value in zip(variables, weights, strict=True):
         variable.assign(value)
     tensors = [keras.ops.convert_to_tensor(value) for value in inputs]
-    output = _to_numpy(model(tensors if len(tensors) > 1 else tensors[0], training=False))
+    result = model(tensors if len(tensors) > 1 else tensors[0], training=False)
+    output = _to_numpy(result[0] if isinstance(result, (list, tuple)) else result)
     if channels_first and output.ndim == inputs[0].ndim:
         output = np.moveaxis(output, -1, 1)
     return output, weights
@@ -320,6 +323,114 @@ def test_native_node_matches_keras(backend: ExecutionBackend, case: Case) -> Non
     _assert_native_matches(backend, case, expected, inputs)
 
 
+def _softmax(value: np.ndarray, axis: int = -1) -> np.ndarray:
+    exponential = np.exp(value)
+    return exponential / exponential.sum(axis=axis, keepdims=True)
+
+
+ONE, TWO, THREE = [[3, 4]], [[3, 4]] * 2, [[3, 4]] * 3
+LAST = {"axis": -1}
+# Every mathematical node against a NumPy definition, independent of any backend.
+OPERATION_CASES: list[tuple[str, dict[str, Any], list[list[int]], Callable[..., Any]]] = [
+    ("math.abs", {}, ONE, np.abs),
+    ("math.ceil", {}, ONE, np.ceil),
+    ("math.cos", {}, ONE, np.cos),
+    ("math.cosh", {}, ONE, np.cosh),
+    ("math.erf", {}, ONE, np.vectorize(erf)),
+    ("math.exp", {}, ONE, np.exp),
+    ("math.floor", {}, ONE, np.floor),
+    ("math.log", {}, ONE, np.log),
+    ("math.log1p", {}, ONE, np.log1p),
+    ("math.negative", {}, ONE, np.negative),
+    ("math.reciprocal", {}, ONE, lambda x: 1 / x),
+    ("math.relu", {}, ONE, lambda x: np.maximum(x, 0)),
+    ("math.round", {}, ONE, np.round),
+    ("math.rsqrt", {}, ONE, lambda x: 1 / np.sqrt(x)),
+    ("math.sigmoid", {}, ONE, lambda x: 1 / (1 + np.exp(-x))),
+    ("math.sign", {}, ONE, np.sign),
+    ("math.sin", {}, ONE, np.sin),
+    ("math.sinh", {}, ONE, np.sinh),
+    ("math.softplus", {}, ONE, lambda x: np.log1p(np.exp(x))),
+    ("math.sqrt", {}, ONE, np.sqrt),
+    ("math.square", {}, ONE, np.square),
+    ("math.stop_gradient", {}, ONE, lambda x: x),
+    ("math.tan", {}, ONE, np.tan),
+    ("math.tanh", {}, ONE, np.tanh),
+    ("math.cast", {"dtype": "int32"}, ONE, lambda x: x.astype("int32")),
+    ("math.clip", {"min_value": -0.5, "max_value": 0.25}, ONE, lambda x: np.clip(x, -0.5, 0.25)),
+    ("math.power", {"exponent": 3}, ONE, lambda x: x**3),
+    ("math.softmax", {"axis": 1}, ONE, lambda x: _softmax(x, 1)),
+    ("math.add", {}, THREE, lambda x, y, z: x + y + z),
+    ("math.subtract", {}, TWO, np.subtract),
+    ("math.multiply", {}, TWO, np.multiply),
+    ("math.divide", {}, TWO, np.divide),
+    ("math.maximum", {}, THREE, lambda x, y, z: np.maximum(np.maximum(x, y), z)),
+    ("math.minimum", {}, THREE, lambda x, y, z: np.minimum(np.minimum(x, y), z)),
+    ("math.equal", {}, TWO, np.equal),
+    ("math.not_equal", {}, TWO, np.not_equal),
+    ("math.greater", {}, TWO, np.greater),
+    ("math.greater_equal", {}, TWO, np.greater_equal),
+    ("math.less", {}, TWO, np.less),
+    ("math.less_equal", {}, TWO, np.less_equal),
+    ("math.logical_and", {}, TWO, np.logical_and),
+    ("math.logical_or", {}, TWO, np.logical_or),
+    ("math.logical_xor", {}, TWO, np.logical_xor),
+    ("math.matmul", {}, [[3, 4], [4, 2]], np.matmul),
+    ("math.concatenate", {"axis": 1}, [[3, 4], [2, 4]], lambda x, y: np.concatenate([x, y], 1)),
+    ("math.stack", {"axis": 1}, TWO, lambda x, y: np.stack([x, y], 1)),
+    ("math.all", LAST, ONE, lambda x: np.all(x, -1)),
+    ("math.any", LAST, ONE, lambda x: np.any(x, -1)),
+    ("math.argmax", LAST, ONE, lambda x: np.argmax(x, -1)),
+    ("math.argmin", LAST, ONE, lambda x: np.argmin(x, -1)),
+    ("math.logsumexp", LAST, ONE, lambda x: np.log(np.exp(x).sum(-1))),
+    ("math.max", {"axis": 1, "keepdims": True}, ONE, lambda x: np.max(x, 1, keepdims=True)),
+    ("math.mean", LAST, ONE, lambda x: np.mean(x, -1)),
+    ("math.min", LAST, ONE, lambda x: np.min(x, -1)),
+    ("math.prod", LAST, ONE, lambda x: np.prod(x, -1)),
+    ("math.stddev", LAST, ONE, lambda x: np.std(x, -1)),
+    ("math.sum", LAST, ONE, lambda x: np.sum(x, -1)),
+    ("math.variance", LAST, ONE, lambda x: np.var(x, -1)),
+    ("math.reduce", {"operation": "sum", "axis": 1}, ONE, lambda x: np.sum(x, 1)),
+    ("math.expand_dims", {"axis": 1}, ONE, lambda x: x[:, None]),
+    ("math.flatten", {}, ONE, lambda x: x.reshape(2, 12)),
+    ("math.repeat", {"repeats": 2, "axis": 1}, ONE, lambda x: np.repeat(x, 2, 1)),
+    ("math.reshape", {"target_shape": [-1, 2]}, ONE, lambda x: x.reshape(2, 6, 2)),
+    ("math.squeeze", LAST, [[3, 1]], lambda x: x[..., 0]),
+    ("math.take", {"index": -1, "axis": 1}, ONE, lambda x: x[:, -1]),
+    ("math.tile", {"multiples": [1, 2, 3]}, ONE, lambda x: np.tile(x, (1, 2, 3))),
+    ("math.transpose", {"axes": [0, 2, 1]}, ONE, lambda x: x.transpose(0, 2, 1)),
+    ("math.slice", {"expression": "x[:, 1:, ::2]"}, ONE, lambda x: x[:, 1:, ::2]),
+    (
+        "math.expression",
+        {"expression": "maximum(x, 0.5) * x[:, 0:1] + 1"},
+        ONE,
+        lambda x: np.maximum(x, 0.5) * x[:, 0:1] + 1,
+    ),
+    ("merge.average", {}, THREE, lambda x, y, z: (x + y + z) / 3),
+    ("merge.residual", {}, TWO, np.add),
+    ("merge.split", {"sections": 2}, ONE, lambda x: x[..., :2]),
+]
+
+
+###############################################################################
+@pytest.mark.parametrize("backend", [None, *native_parity_backends()])
+@pytest.mark.parametrize("case", OPERATION_CASES, ids=[case[0] for case in OPERATION_CASES])
+def test_operation_matches_numpy(
+    backend: ExecutionBackend | None,
+    case: tuple[str, dict[str, Any], list[list[int]], Callable[..., Any]],
+) -> None:
+    definition_id, parameters, shapes, reference = case
+    inputs = _inputs(definition_id, shapes)
+    with np.errstate(invalid="ignore"):
+        expected = np.asarray(reference(*inputs))
+    if backend is None:
+        output, _ = _keras_output(definition_id, parameters, inputs)
+        np.testing.assert_allclose(output, expected, rtol=1e-3, atol=1e-4)
+        return
+    require_backend(backend)
+    _assert_native_matches(backend, (definition_id, parameters, shapes), expected, inputs)
+
+
 KERNEL_CASES: list[Case] = [
     ("layer.dense", {"units": 3, "activation": "tanh"}, [[4]]),
     ("conv.conv1d", {"filters": 4, "kernel_size": [3]}, _spatial(1)),
@@ -418,6 +529,15 @@ def test_native_batch_norm_uses_moving_statistics(backend: ExecutionBackend) -> 
         ("recurrent.gru", {"use_bias": False}, [5, 4], ExecutionBackend.JAX, False),
         ("recurrent.stack", {"return_state": True}, [5, 4], ExecutionBackend.JAX, True),
         ("recurrent.bidirectional", {"go_backwards": True}, [5, 4], ExecutionBackend.JAX, True),
+        ("math.reshape", {"target_shape": [5, 5]}, [3, 4], ExecutionBackend.JAX, True),
+        ("math.take", {"index": 4}, [3, 4], ExecutionBackend.JAX, True),
+        ("math.clip", {"min_value": 2, "max_value": 1}, [4], ExecutionBackend.JAX, True),
+        ("math.slice", {"expression": "x[:, ::-1]"}, [3, 4], ExecutionBackend.JAX, True),
+        ("math.slice", {"expression": "x[:, 5:9]"}, [3, 4], ExecutionBackend.JAX, True),
+        ("math.expression", {"expression": "pow(x)"}, [3, 4], ExecutionBackend.JAX, True),
+        ("merge.split", {"sections": 0}, [3, 4], ExecutionBackend.JAX, True),
+        ("merge.split", {"sections": "two"}, [3, 4], ExecutionBackend.JAX, True),
+        ("merge.split", {"sections": 3}, [3, 4], ExecutionBackend.JAX, True),
     ],
 )
 def test_configuration_without_backend_support_is_rejected(
@@ -433,3 +553,14 @@ def test_configuration_without_backend_support_is_rejected(
 
     assert not result.valid
     assert any(item.node_id == "operation" for item in result.diagnostics)
+
+
+###############################################################################
+def test_float_only_operation_rejects_integer_input() -> None:
+    graph = _graph("math.sqrt", {}, [[4]])
+    graph.nodes[0].parameters["dtype"] = "int32"
+
+    result = ValidationService(get_node_catalog()).validate(graph, ExecutionBackend.JAX, True)
+
+    assert not result.valid
+    assert any("Cast node" in item.message for item in result.diagnostics)

@@ -369,6 +369,71 @@ def _operation_dtype(source: TensorSpec, output_dtype: str, parameters: dict[str
     return source.dtype
 
 
+FLOATING_DTYPES = {DataType.FLOAT16, DataType.FLOAT32, DataType.FLOAT64}
+_FLOAT_ONLY_OPERATIONS = {
+    "math.ceil",
+    "math.cos",
+    "math.cosh",
+    "math.divide",
+    "math.erf",
+    "math.exp",
+    "math.floor",
+    "math.gelu",
+    "math.log",
+    "math.log1p",
+    "math.logsumexp",
+    "math.mean",
+    "math.reciprocal",
+    "math.rsqrt",
+    "math.sigmoid",
+    "math.sin",
+    "math.sinh",
+    "math.softmax",
+    "math.softplus",
+    "math.sqrt",
+    "math.stddev",
+    "math.tan",
+    "math.tanh",
+    "math.variance",
+    "merge.average",
+}
+_FLOAT_ONLY_REDUCTIONS = {"logsumexp", "mean", "std", "var"}
+_BOOLEAN_INPUT_OPERATIONS = {
+    "math.all",
+    "math.any",
+    "math.equal",
+    "math.logical_and",
+    "math.logical_or",
+    "math.logical_xor",
+    "math.not_equal",
+    "math.stop_gradient",
+}
+
+
+###############################################################################
+def _require_operation_dtype(
+    definition_id: str, family: str, dtype: DataType, parameters: dict[str, Any]
+) -> None:
+    """Reject input dtypes that the backends convert differently or cannot compute."""
+
+    if family == "tensor" or dtype in FLOATING_DTYPES:
+        return
+    reduction = parameters.get("operation") if definition_id == "math.reduce" else None
+    exponent = parameters.get("exponent", 2)
+    if (
+        definition_id in _FLOAT_ONLY_OPERATIONS
+        or reduction in _FLOAT_ONLY_REDUCTIONS
+        or (definition_id == "math.power" and (not isinstance(exponent, int) or exponent < 0))
+    ):
+        raise ShapeInferenceError("This operation requires a floating-point input; add a Cast node")
+    if (
+        dtype is DataType.BOOL
+        and definition_id not in _BOOLEAN_INPUT_OPERATIONS
+        and reduction not in {"all", "any"}
+    ):
+        raise ShapeInferenceError("This operation does not accept boolean input; add a Cast node")
+
+
 ###############################################################################
 def _slice_integer_literal(node: ast.AST) -> int | None:
     if (
@@ -390,15 +455,60 @@ def _slice_integer_literal(node: ast.AST) -> int | None:
 
 
 ###############################################################################
-def _slice_expression_shape(source: TensorSpec, expression: str) -> TensorSpec:
+def _broadcast_shapes(left: list[Dimension], right: list[Dimension]) -> list[Dimension]:
+    rank = max(len(left), len(right))
+    padded_left: list[Dimension] = [*[1] * (rank - len(left)), *left]
+    padded_right: list[Dimension] = [*[1] * (rank - len(right)), *right]
+    output: list[Dimension] = []
+    for first, second in zip(padded_left, padded_right, strict=True):
+        if first == second or second == 1:
+            output.append(first)
+        elif first == 1:
+            output.append(second)
+        elif isinstance(first, int) and isinstance(second, int):
+            raise ShapeInferenceError("Expression operands have incompatible shapes")
+        else:
+            output.append(first if isinstance(first, int) else second)
+    return output
+
+
+###############################################################################
+def _expression_shape(source: TensorSpec, node: ast.AST) -> list[Dimension]:
+    if isinstance(node, ast.Name):
+        return list(source.shape)
+    if isinstance(node, ast.Subscript):
+        return _slice_shape(source, node.slice)
+    if isinstance(node, ast.UnaryOp):
+        return _expression_shape(source, node.operand)
+    operands = (
+        node.args
+        if isinstance(node, ast.Call)
+        else [node.left, node.right]
+        if isinstance(node, ast.BinOp)
+        else []
+    )
+    shape: list[Dimension] = []
+    for operand in operands:
+        shape = _broadcast_shapes(shape, _expression_shape(source, operand))
+    return shape
+
+
+###############################################################################
+def _expression_spec(source: TensorSpec, expression: str) -> TensorSpec:
     try:
         validate_safe_expression(expression)
-        tree = ast.parse(expression, mode="eval")
+        body = ast.parse(expression, mode="eval").body
     except (SafeExpressionError, SyntaxError) as exc:
         raise ShapeInferenceError(str(exc)) from exc
-    if not isinstance(tree.body, ast.Subscript):
-        return TensorSpec(shape=list(source.shape), dtype=source.dtype)
-    slice_node = tree.body.slice
+    if source.dtype not in FLOATING_DTYPES and not isinstance(body, (ast.Name, ast.Subscript)):
+        raise ShapeInferenceError(
+            "Mathematical expressions require a floating-point input; add a Cast node"
+        )
+    return TensorSpec(shape=_expression_shape(source, body), dtype=source.dtype)
+
+
+###############################################################################
+def _slice_shape(source: TensorSpec, slice_node: ast.AST) -> list[Dimension]:
     items = list(slice_node.elts) if isinstance(slice_node, ast.Tuple) else [slice_node]
     ellipsis_indices = [
         index
@@ -430,16 +540,17 @@ def _slice_expression_shape(source: TensorSpec, expression: str) -> TensorSpec:
         if not isinstance(item, ast.Slice):
             raise ShapeInferenceError("Slice expression contains an unsupported index")
         step = _slice_integer_literal(item.step) if item.step is not None else None
-        if step == 0:
-            raise ShapeInferenceError("Slice step cannot be zero")
         if isinstance(dimension, int):
             lower = _slice_integer_literal(item.lower) if item.lower is not None else None
             upper = _slice_integer_literal(item.upper) if item.upper is not None else None
             start, stop, stride = slice(lower, upper, step).indices(dimension)
-            output_shape.append(len(range(start, stop, stride)))
+            size = len(range(start, stop, stride))
+            if size == 0:
+                raise ShapeInferenceError("Slice selects no elements")
+            output_shape.append(size)
         else:
             output_shape.append(None)
-    return TensorSpec(shape=output_shape, dtype=source.dtype)
+    return output_shape
 
 
 ###############################################################################
@@ -456,7 +567,24 @@ def _operation_shape(
         raise ShapeInferenceError(f"{node_id} requires an input")
     source = input_specs[0]
     family = operation.family
+    for spec in input_specs:
+        _require_operation_dtype(manifest.id, family, spec.dtype, parameters)
+    if operation.shape_behavior == "expression":
+        expression = parameters.get("expression")
+        if not isinstance(expression, str):
+            raise ShapeInferenceError("Expression must be a string")
+        return _expression_spec(source, expression)
     if family == "unary":
+        if manifest.id == "math.softmax":
+            _normalize_axis(_int_parameter(parameters, "axis", -1), source.rank)
+        minimum, maximum = parameters.get("min_value"), parameters.get("max_value")
+        if (
+            manifest.id == "math.clip"
+            and minimum is not None
+            and maximum is not None
+            and minimum > maximum
+        ):
+            raise ShapeInferenceError("min_value cannot be greater than max_value")
         return TensorSpec(
             shape=list(source.shape),
             dtype=_operation_dtype(source, operation.output_dtype, parameters),
@@ -464,6 +592,8 @@ def _operation_shape(
     if family in {"binary", "elementwise"}:
         if len(input_specs) < 2:
             raise ShapeInferenceError(f"{node_id} requires at least two inputs")
+        if len(input_specs) > 2 and not operation.variadic:
+            raise ShapeInferenceError(f"{node_id} accepts exactly two inputs")
         if operation.shape_behavior == "matmul":
             left, right = input_specs[0], input_specs[1]
             # Graph input shapes include the runtime batch dimension.  The
@@ -472,6 +602,10 @@ def _operation_shape(
             if left.rank < 3 or right.rank < 3:
                 raise ShapeInferenceError(
                     "Matrix multiplication requires rank-3 or higher batch-first inputs"
+                )
+            if left.rank != right.rank or left.dtype != right.dtype:
+                raise ShapeInferenceError(
+                    "Matrix multiplication inputs must have the same rank and dtype"
                 )
             left_inner, right_inner = left.shape[-1], right.shape[-2]
             if (
@@ -529,18 +663,17 @@ def _operation_shape(
         resolved: list[int | None] = [
             None if dimension == -1 else int(dimension) for dimension in target_dimensions
         ]
-        if -1 in target_dimensions:
-            source_dimensions = source.shape[1:]
-            known_source = [
-                dimension for dimension in source_dimensions if isinstance(dimension, int)
-            ]
+        source_dimensions = source.shape[1:]
+        known_source = [dimension for dimension in source_dimensions if isinstance(dimension, int)]
+        if len(known_source) == len(source_dimensions):
+            source_size = prod(known_source)
             known_target = prod(dimension for dimension in target_dimensions if dimension != -1)
-            if len(known_source) == len(source_dimensions):
-                source_size = prod(known_source)
-                if source_size % known_target != 0:
-                    raise ShapeInferenceError(
-                        "target_shape is incompatible with the input element count"
-                    )
+            inferred = -1 in target_dimensions
+            if source_size % known_target != 0 or (not inferred and source_size != known_target):
+                raise ShapeInferenceError(
+                    "target_shape is incompatible with the input element count"
+                )
+            if inferred:
                 resolved[target_dimensions.index(-1)] = source_size // known_target
         return TensorSpec(
             shape=[source.shape[0], *resolved],
@@ -643,15 +776,16 @@ def _operation_shape(
         return TensorSpec(shape=shape, dtype=source.dtype)
     if behavior == "take":
         axis = _normalize_axis(_int_parameter(parameters, "axis", -1), source.rank)
+        index = _int_parameter(parameters, "index", 0)
+        dimension = source.shape[axis]
+        if isinstance(dimension, int) and not -dimension <= index < dimension:
+            raise ShapeInferenceError(
+                f"Index {index} is outside the selected dimension {dimension}"
+            )
         return TensorSpec(
             shape=[value for index, value in enumerate(source.shape) if index != axis],
             dtype=source.dtype,
         )
-    if behavior == "expression":
-        expression = parameters.get("expression")
-        if not isinstance(expression, str):
-            raise ShapeInferenceError("Expression must be a string")
-        return _slice_expression_shape(source, expression)
     raise ShapeInferenceError(f"No shape inference rule for operation behavior '{behavior}'")
 
 
@@ -1160,6 +1294,9 @@ def infer_shapes(
                 raise ShapeInferenceError(f"{node_id} requires at least two inputs")
             if any(not input_specs[0].compatible_with(spec) for spec in input_specs[1:]):
                 raise ShapeInferenceError("Merge inputs must have compatible shapes")
+            _require_operation_dtype(
+                node.definition_id, "elementwise", input_specs[0].dtype, parameters
+            )
             output = input_specs[0]
         elif rule == "concatenate":
             if len(input_specs) < 2:
@@ -1411,7 +1548,7 @@ def infer_shapes(
                 if not isinstance(expression, str):
                     raise ShapeInferenceError("Expression must be a string")
                 expression = normalize_index_expression(expression)
-                output = _slice_expression_shape(source, expression)
+                output = _expression_spec(source, expression)
             else:
                 output = TensorSpec(shape=[None] * source.rank, dtype=source.dtype)
         elif rule == "output":

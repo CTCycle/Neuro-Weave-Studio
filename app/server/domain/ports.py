@@ -11,7 +11,7 @@ from domain.manifests import NodeManifest, PortDefinition
 
 ###############################################################################
 def materialize_ports(
-    definitions: Iterable[PortDefinition], parameters: dict[str, Any] | None = None
+    definitions: Iterable[PortDefinition], parameters: dict[str, Any]
 ) -> list[PortDefinition]:
     """Expand declarative parameter-cardinality ports for one node instance.
 
@@ -20,7 +20,7 @@ def materialize_ports(
     inference, source generation, inspection, and output selection.
     """
 
-    values = parameters or {}
+    values = parameters
     materialized: list[PortDefinition] = []
     for definition in definitions:
         cardinality = definition.cardinality
@@ -60,14 +60,21 @@ def materialize_ports(
 
 
 ###############################################################################
+def _effective_parameters(
+    manifest: NodeManifest, parameters: dict[str, Any] | None
+) -> dict[str, Any]:
+    return {item.id: item.default for item in manifest.parameters} | (parameters or {})
+
+
+###############################################################################
 def materialized_inputs(
     manifest: NodeManifest, parameters: dict[str, Any] | None = None
 ) -> list[PortDefinition]:
-    return materialize_ports(manifest.inputs, parameters)
+    return materialize_ports(manifest.inputs, _effective_parameters(manifest, parameters))
 
 
 ###############################################################################
 def materialized_outputs(
     manifest: NodeManifest, parameters: dict[str, Any] | None = None
 ) -> list[PortDefinition]:
-    return materialize_ports(manifest.outputs, parameters)
+    return materialize_ports(manifest.outputs, _effective_parameters(manifest, parameters))

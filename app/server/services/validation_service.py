@@ -273,6 +273,18 @@ def _shape_error_is_pending(
 
 
 ###############################################################################
+def _port_configuration_error(node: NodeInstance, manifest: NodeManifest) -> str | None:
+    """Return why the node parameters cannot produce a valid set of ports."""
+
+    try:
+        materialized_inputs(manifest, node.parameters)
+        materialized_outputs(manifest, node.parameters)
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
+###############################################################################
 class ValidationService:
     """Application-facing graph validation service."""
 
@@ -347,6 +359,19 @@ class ValidationService:
                 )
             )
             return ConnectionValidationResult(valid=False, diagnostics=diagnostics)
+
+        for item, manifest in ((source, source_manifest), (target, target_manifest)):
+            if (port_error := _port_configuration_error(item, manifest)) is not None:
+                diagnostics.append(
+                    ValidationDiagnostic(
+                        code="invalid_port_configuration",
+                        severity=DiagnosticSeverity.ERROR,
+                        message=port_error,
+                        node_id=item.id,
+                        edge_id=connection.id,
+                    )
+                )
+                return ConnectionValidationResult(valid=False, diagnostics=diagnostics)
 
         source_port = next(
             (
@@ -599,6 +624,17 @@ class ValidationService:
                     )
                 )
                 continue
+            if (port_error := _port_configuration_error(node, manifest)) is not None:
+                # Without usable ports the node's edges cannot be checked.
+                del manifests[node.id]
+                diagnostics.append(
+                    ValidationDiagnostic(
+                        code="invalid_port_configuration",
+                        severity=DiagnosticSeverity.ERROR,
+                        message=port_error,
+                        node_id=node.id,
+                    )
+                )
             compatibility = resolve_implementation_compatibility(
                 manifest,
                 execution_backend,
@@ -1067,6 +1103,10 @@ class ValidationService:
                             details={"port_id": port.id},
                         )
                     )
+
+        if any(item.code == "invalid_port_configuration" for item in diagnostics):
+            # Outputs, shapes and the model type all depend on the missing ports.
+            return ValidationResult(valid=False, diagnostics=diagnostics)
 
         resolved = resolved_outputs(graph, self._catalog)
         explicit_outputs = bool(graph.output_bindings)

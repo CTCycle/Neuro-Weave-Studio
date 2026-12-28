@@ -8,7 +8,11 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any, cast
 
 from domain.manifests import ImplementationMapping, NodeManifest
-from validation.safe_expression import normalize_index_expression, validate_safe_expression
+from validation.safe_expression import (
+    normalize_index_expression,
+    uses_input,
+    validate_safe_expression,
+)
 
 
 ###############################################################################
@@ -62,6 +66,16 @@ _SAFE_FUNCTION_SYMBOLS = {
         "sqrt": "jnp.sqrt",
     },
 }
+# TensorFlow accepts booleans only; the other backends treat non-zero values as true.
+_TENSORFLOW_BOOLEAN_SYMBOLS = {
+    "tf.logical_and",
+    "tf.logical_or",
+    "tf.math.logical_xor",
+    "tf.reduce_all",
+    "tf.reduce_any",
+}
+# These widen integers to int64 unless the result dtype is given.
+_WIDENING_REDUCTION_SYMBOLS = {"torch.sum", "torch.prod", "jnp.sum", "jnp.prod"}
 _BINARY_OPERATOR_SYMBOLS: dict[type[ast.operator], str] = {
     ast.Add: "+",
     ast.Sub: "-",
@@ -199,6 +213,14 @@ class _SafeExpressionRenderer:
             if symbol is None or node.keywords:
                 raise OperationEmissionError("Expression call is not allowed")
             arguments = [self.render(argument) for argument in node.args]
+            if self.backend == "pytorch" and node.func.id in {"maximum", "minimum"}:
+                # torch.maximum and torch.minimum accept tensors only.
+                arguments = [
+                    text
+                    if uses_input(argument)
+                    else f"torch.as_tensor({text}, dtype={self.source}.dtype, device={self.source}.device)"
+                    for text, argument in zip(arguments, node.args, strict=True)
+                ]
             if node.func.id == "softmax":
                 axis = "dim" if self.backend == "pytorch" else "axis"
                 arguments.append(f"{axis}=-1")
@@ -270,6 +292,8 @@ def emit_operation_source(
         return _safe_expression_source(expression, inputs[0], backend)
 
     symbol = _symbol(mapping, parameters)
+    if symbol in _TENSORFLOW_BOOLEAN_SYMBOLS:
+        inputs = [f"tf.cast({value}, tf.bool)" for value in inputs]
     if operation.family in {"binary", "elementwise"}:
         return _binary_expression(symbol, inputs)
     if operation.family == "unary":
@@ -282,6 +306,8 @@ def emit_operation_source(
         arguments = [inputs[0]]
         if backend == "pytorch" and symbol in {"torch.var", "torch.std"}:
             arguments.append("correction=0")
+        if symbol in _WIDENING_REDUCTION_SYMBOLS:
+            arguments.append(f"dtype={inputs[0]}.dtype")
         result = f"{symbol}({', '.join([*arguments, *_keywords(manifest, mapping, parameters, backend)])})"
         return _output_dtype_source(result, operation.output_dtype, backend)
 
@@ -349,6 +375,8 @@ def emit_operation_source(
         axis = _literal(parameters.get("axis", -1))
         if backend == "pytorch":
             return f"{symbol}({inputs[0]}, dim={axis}, index={index})"
+        if backend == "tensorflow" and parameters.get("index", 0) < 0:
+            index = f"tf.shape({inputs[0]})[{axis}] + {index}"
         return f"{symbol}({inputs[0]}, {index}, axis={axis})"
     if behavior == "preserve":
         return f"{symbol}({inputs[0]})"

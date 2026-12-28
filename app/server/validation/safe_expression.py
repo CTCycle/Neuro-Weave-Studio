@@ -5,19 +5,24 @@ from __future__ import annotations
 
 import ast
 
-_ALLOWED_FUNCTIONS = {
-    "abs",
-    "clip",
-    "exp",
-    "log",
-    "maximum",
-    "minimum",
-    "pow",
-    "softmax",
-    "sqrt",
+_FUNCTION_ARITY = {
+    "abs": 1,
+    "clip": 3,
+    "exp": 1,
+    "log": 1,
+    "maximum": 2,
+    "minimum": 2,
+    "pow": 2,
+    "softmax": 1,
+    "sqrt": 1,
 }
 _ALLOWED_BINARY_OPERATORS = (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.Mod)
 _ALLOWED_UNARY_OPERATORS = (ast.UAdd, ast.USub)
+
+
+###############################################################################
+def uses_input(node: ast.AST) -> bool:
+    return any(isinstance(item, ast.Name) and item.id == "x" for item in ast.walk(node))
 
 
 ###############################################################################
@@ -50,8 +55,9 @@ def _validate_slice(node: ast.AST) -> None:
         for boundary in (node.lower, node.upper, node.step):
             if boundary is not None and _integer_literal(boundary) is None:
                 raise SafeExpressionError("Slice boundaries must be integer literals")
-        if node.step is not None and _integer_literal(node.step) == 0:
-            raise SafeExpressionError("Slice step cannot be zero")
+        step = _integer_literal(node.step) if node.step is not None else None
+        if step is not None and step < 1:
+            raise SafeExpressionError("Slice step must be positive")
         return
     if isinstance(node, ast.Constant) and node.value is Ellipsis:
         return
@@ -67,7 +73,7 @@ def _validate_expression_node(node: ast.AST) -> None:
             _validate_expression_node(node.body)
         return
     if isinstance(node, ast.Name):
-        if node.id != "x" and node.id not in _ALLOWED_FUNCTIONS:
+        if node.id != "x":
             raise SafeExpressionError(f"Name '{node.id}' is not allowed")
         return
     if isinstance(node, ast.Constant):
@@ -88,10 +94,15 @@ def _validate_expression_node(node: ast.AST) -> None:
         _validate_expression_node(node.operand)
         return
     if isinstance(node, ast.Call):
-        if not isinstance(node.func, ast.Name) or node.func.id not in _ALLOWED_FUNCTIONS:
+        if not isinstance(node.func, ast.Name) or node.func.id not in _FUNCTION_ARITY:
             raise SafeExpressionError("Only whitelisted function calls are allowed")
         if node.keywords:
             raise SafeExpressionError("Keyword arguments are not allowed")
+        arity = _FUNCTION_ARITY[node.func.id]
+        if len(node.args) != arity:
+            raise SafeExpressionError(f"Function '{node.func.id}' requires {arity} argument(s)")
+        if not uses_input(node):
+            raise SafeExpressionError(f"Function '{node.func.id}' must use the input tensor x")
         for argument in node.args:
             _validate_expression_node(argument)
         return
@@ -129,3 +140,5 @@ def validate_safe_expression(expression: str) -> None:
     except SyntaxError as exc:
         raise SafeExpressionError("Expression syntax is invalid") from exc
     _validate_expression_node(tree)
+    if not uses_input(tree):
+        raise SafeExpressionError("Expression must use the input tensor x")

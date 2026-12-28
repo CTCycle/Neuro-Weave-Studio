@@ -934,7 +934,7 @@ def test_boolean_elementwise_catalog_and_static_contract(
     assert manifest.operation is not None
     assert manifest.operation.family == "elementwise"
     assert manifest.operation.arity == 2
-    assert manifest.operation.variadic
+    assert manifest.operation.variadic == definition_id.startswith("math.logical_")
     assert manifest.operation.output_dtype == "bool"
     for implementation, symbol in symbols.items():
         mapping = manifest.implementations[implementation]
