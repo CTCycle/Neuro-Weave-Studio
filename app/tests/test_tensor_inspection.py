@@ -15,9 +15,9 @@ from uuid import uuid4
 import numpy as np
 import pytest
 from test_native_backend_parity import (
-    _split_graph,
     native_parity_backends,
     require_backend,
+    split_graph,
 )
 
 from configurations.settings import Settings
@@ -310,7 +310,7 @@ def test_native_inspection_records_every_port_of_every_node(
     backend: ExecutionBackend, tmp_path: Path
 ) -> None:
     require_backend(backend)
-    graph = _split_graph()
+    graph = split_graph()
     values = np.array([[1, 2, 3, 4]], dtype=np.float32)
     framework, convert = {
         ExecutionBackend.PYTORCH: ("torch", "as_tensor"),
@@ -339,4 +339,4 @@ def test_native_inspection_records_every_port_of_every_node(
     nodes = inspection_service(tmp_path).get(str(result["session_id"])).nodes
     assert all(item.inspectable for item in nodes)
     split = next(item for item in nodes if item.node_id == "split")
-    assert [item.statistics.mean for item in split.outputs] == [1.5, 3.5]
+    assert [item.statistics and item.statistics.mean for item in split.outputs] == [1.5, 3.5]

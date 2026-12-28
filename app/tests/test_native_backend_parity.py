@@ -1157,7 +1157,7 @@ def _average_graph() -> ModelGraph:
 
 
 ###############################################################################
-def _split_graph() -> ModelGraph:
+def split_graph() -> ModelGraph:
     return ModelGraph(
         nodes=[
             _node("input", "input.tensor", {"shape": [4], "dtype": "float32"}),
@@ -1212,7 +1212,7 @@ GRAPH_FACTORIES: list[tuple[str, Callable[[], ModelGraph], list[tuple[int, ...]]
     ),
     ("slice", _slice_graph, [(1, 2, 3)]),
     ("average", _average_graph, [(1, 4)]),
-    ("split", _split_graph, [(1, 2), (1, 2)]),
+    ("split", split_graph, [(1, 2), (1, 2)]),
     (
         "detection",
         _detection_graph,
@@ -1298,7 +1298,7 @@ KERAS_RUNTIME_CASES: list[
     ),
     (
         "split",
-        _split_graph,
+        split_graph,
         {"input": np.zeros((1, 4), dtype=np.float32)},
         [(1, 2), (1, 2)],
     ),
