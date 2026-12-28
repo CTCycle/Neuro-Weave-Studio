@@ -649,7 +649,7 @@ def test_binary_merge_preserves_shared_tensor_list_connection_order() -> None:
         nodes=[
             make_node("left", "input.tensor", {"shape": [2, 3], "dtype": "float32"}),
             make_node("right", "input.tensor", {"shape": [3, 4], "dtype": "float32"}),
-            make_node("matmul", "merge.matmul"),
+            make_node("matmul", "math.matmul"),
             make_node("output", "output.custom"),
         ],
         edges=[
@@ -833,12 +833,12 @@ def test_native_backend_rejects_parameter_values_without_verified_mapping() -> N
 ###############################################################################
 def test_merge_contracts_reject_incompatible_tensor_inputs() -> None:
     dtype_mismatch = two_input_graph(
-        "merge.add",
+        "math.add",
         {"shape": [4], "dtype": "float32"},
         {"shape": [4], "dtype": "int32"},
     )
     dimension_mismatch = two_input_graph(
-        "merge.concatenate",
+        "math.concatenate",
         {"shape": [8, 16], "dtype": "float32"},
         {"shape": [9, 17], "dtype": "float32"},
         {"axis": -1},
@@ -913,7 +913,7 @@ def test_residual_and_concatenate_branches_propagate_shapes() -> None:
         nodes=[
             make_node("left-input", "input.tabular", {"shape": [8, 16], "dtype": "float32"}),
             make_node("right-input", "input.tabular", {"shape": [8, 9], "dtype": "float32"}),
-            make_node("merge", "merge.concatenate", {"axis": -1}),
+            make_node("merge", "math.concatenate", {"axis": -1}),
             make_node("output", "output.regression"),
         ],
         edges=[

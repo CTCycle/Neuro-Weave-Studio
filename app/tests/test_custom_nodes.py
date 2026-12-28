@@ -7,7 +7,7 @@ import io
 import json
 import os
 from functools import partial
-from typing import Self
+from typing import Any, Self, cast
 from urllib.error import URLError
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -580,6 +580,81 @@ def test_import_rejects_empty_or_malformed_feature_shapes(
             keras_archive(input_document(parameter_name, shape)),
             execution_backend=ExecutionBackend.PYTORCH,
         )
+
+
+###############################################################################
+@pytest.mark.parametrize(
+    ("class_name", "config"),
+    [
+        (
+            "Conv2D",
+            {
+                "filters": 4,
+                "kernel_size": [3, 3],
+                "strides": [2, 2],
+                "padding": "same",
+                "data_format": "channels_last",
+                "dilation_rate": [1, 1],
+                "groups": 2,
+                "activation": "relu",
+                "use_bias": False,
+            },
+        ),
+        (
+            "MaxPooling2D",
+            {
+                "pool_size": [3, 3],
+                "strides": [1, 1],
+                "padding": "same",
+                "data_format": "channels_last",
+            },
+        ),
+        (
+            "BatchNormalization",
+            {"axis": 1, "momentum": 0.9, "epsilon": 0.01, "center": False, "scale": False},
+        ),
+        ("LayerNormalization", {"axis": -1, "epsilon": 0.01, "center": False, "scale": False}),
+        (
+            "LSTM",
+            {
+                "units": 4,
+                "activation": "relu",
+                "recurrent_activation": "hard_sigmoid",
+                "use_bias": False,
+                "dropout": 0.1,
+                "recurrent_dropout": 0.2,
+                "return_sequences": True,
+                "return_state": False,
+                "go_backwards": True,
+                "unit_forget_bias": False,
+            },
+        ),
+        ("GRU", {"units": 4, "use_bias": False, "reset_after": False}),
+        (
+            "MultiHeadAttention",
+            {"num_heads": 2, "key_dim": 4, "value_dim": 3, "dropout": 0.1, "use_bias": False},
+        ),
+    ],
+)
+def test_import_keeps_layer_settings(class_name: str, config: dict[str, object]) -> None:
+    document = input_document("input_shape", [8, 8, 4])
+    model = cast(dict[str, Any], document["config"])
+    model["layers"].append(
+        {
+            "class_name": class_name,
+            "config": {"name": "layer", "kernel_regularizer": {"class_name": "L2"}, **config},
+            "inbound_nodes": [[["input", 0, 0, {}]]],
+        }
+    )
+    model["output_layers"] = [["layer", 0, 0]]
+
+    parsed = parse_keras_architecture(
+        keras_archive(document), execution_backend=ExecutionBackend.PYTORCH
+    )
+
+    layer = next(item for item in parsed.payload.graph.nodes if item.id == "layer")
+    assert layer.model_dump(mode="json")["parameters"] == config
+    assert any("kernel_regularizer" in warning for warning in parsed.warnings)
 
 
 ###############################################################################

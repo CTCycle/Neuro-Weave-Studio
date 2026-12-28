@@ -108,7 +108,7 @@ def multi_io_graph() -> ModelGraph:
         nodes=[
             node("left", "input.tabular", {"shape": [2], "dtype": "float32"}),
             node("right", "input.tabular", {"shape": [3], "dtype": "float32"}),
-            node("join", "merge.concatenate", {"axis": -1}),
+            node("join", "math.concatenate", {"axis": -1}),
             node("first", "output.regression"),
             node("second", "output.classification"),
         ],
@@ -279,12 +279,12 @@ def attention_mask_graph() -> ModelGraph:
 
 
 ###############################################################################
-def transformer_residual_graph() -> ModelGraph:
+def residual_graph() -> ModelGraph:
     return ModelGraph(
         nodes=[
             node("left", "input.tensor", {"shape": [6, 8], "dtype": "float32"}),
             node("right", "input.tensor", {"shape": [6, 8], "dtype": "float32"}),
-            node("residual", "transformer.residual"),
+            node("residual", "merge.residual"),
             node("output", "output.custom"),
         ],
         edges=[
@@ -408,7 +408,7 @@ def merge_add_graph() -> ModelGraph:
         nodes=[
             node("left", "input.tensor", {"shape": [4], "dtype": "float32"}),
             node("right", "input.tensor", {"shape": [4], "dtype": "float32"}),
-            node("add", "merge.add"),
+            node("add", "math.add"),
             node("output", "output.custom"),
         ],
         edges=[
@@ -602,7 +602,7 @@ def test_native_dense_values_are_deterministic_across_frameworks(
         ("cnn", cnn_graph, (1, 4, 4, 2)),
         ("recurrent", recurrent_graph, (1, 3)),
         ("positional_encoding", positional_encoding_graph, (1, 6, 8)),
-        ("transformer_residual", transformer_residual_graph, (1, 6, 8)),
+        ("residual", residual_graph, (1, 6, 8)),
         ("feed_forward", feed_forward_graph, (1, 5, 8)),
         (
             "encoder_block",
@@ -1123,11 +1123,11 @@ def _source_graph(
 
 
 ###############################################################################
-def _index_graph() -> ModelGraph:
+def _slice_graph() -> ModelGraph:
     return ModelGraph(
         nodes=[
             _node("input", "input.tensor", {"shape": [4, 3], "dtype": "float32"}),
-            _node("index", "math.index", {"expression": "x[:, 1:3]"}),
+            _node("index", "math.slice", {"expression": "x[:, 1:3]"}),
             _node("output", "output.regression"),
         ],
         edges=[
@@ -1210,7 +1210,7 @@ GRAPH_FACTORIES: list[tuple[str, Callable[[], ModelGraph], list[tuple[int, ...]]
         ),
         [(2, 2)],
     ),
-    ("index", _index_graph, [(1, 2, 3)]),
+    ("slice", _slice_graph, [(1, 2, 3)]),
     ("average", _average_graph, [(1, 4)]),
     ("split", _split_graph, [(1, 2), (1, 2)]),
     (
@@ -1282,7 +1282,7 @@ KERAS_RUNTIME_CASES: list[
 ] = [
     (
         "index",
-        _index_graph,
+        _slice_graph,
         {"input": np.zeros((1, 4, 3), dtype=np.float32)},
         [(1, 2, 3)],
     ),

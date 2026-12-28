@@ -24,7 +24,6 @@ from exporters.node_emitters import NodeEmitterContext, registry_for_backend
 from exporters.node_emitters.jax import activation_function
 from validation.output_resolution import resolved_outputs, selected_output_value
 from validation.parameter_values import condition_matches
-from validation.safe_expression import normalize_index_expression, validate_safe_expression
 
 
 ###############################################################################
@@ -50,13 +49,6 @@ class NativeJaxSourceExporter(SourceExporter):
             return None
         value = shape[index]
         return value if isinstance(value, int) else None
-
-    # -------------------------------------------------------------------------
-    @staticmethod
-    def _index_expression(value: object) -> str:
-        expression = normalize_index_expression(value if isinstance(value, str) else ":")
-        validate_safe_expression(expression)
-        return expression
 
     # -------------------------------------------------------------------------
     @staticmethod
@@ -612,72 +604,6 @@ class NativeJaxSourceExporter(SourceExporter):
             elif manifest.source_kind == "runtime_input":
                 expression = "inputs" if len(ir.input_node_ids) == 1 else f"inputs[{node.id!r}]"
                 lines.append(f"        {name} = {expression}")
-            elif definition == "input.constant":
-                lines.append(
-                    f"        {name} = jnp.broadcast_to(jnp.asarray({params.get('value', 0)!r}, dtype=jnp.dtype({params.get('dtype', 'float32')!r})), {tuple(params.get('shape', [1]))!r})"
-                )
-            elif definition == "input.parameter":
-                shape = tuple(params.get("shape", [1]))
-                dtype = params.get("dtype", "float32")
-                initializer = params.get("initializer", "zeros")
-                initializer_expression = self._initializer_expression(initializer, "zeros")
-                if bool(params.get("trainable", True)):
-                    lines.append(
-                        f"        {name} = self.param({name!r}, {initializer_expression}, {shape!r}, jnp.dtype({dtype!r}))"
-                    )
-                else:
-                    lines.append(
-                        f"        {name} = self.variable('constants', {name!r}, lambda: jnp.zeros({shape!r}, dtype=jnp.dtype({dtype!r}))).value"
-                    )
-            elif definition == "math.index":
-                expression = self._index_expression(params.get("expression", ":"))
-                lines.append(f"        {name} = {expression.replace('x', source, 1)}")
-            elif definition == "merge.average":
-                lines.append(
-                    f"        {name} = jnp.stack([{', '.join(source_vars)}], axis=0).sum(axis=0) / {len(source_vars)!r}"
-                )
-            elif definition == "merge.split":
-                lines.append(
-                    f"        {name} = jnp.split({source}, {int(params.get('sections', 2))!r}, axis={int(params.get('axis', -1))!r})"
-                )
-            elif definition == "output.detection":
-                lines.append(f"        {name} = ({', '.join(source_vars)})")
-            elif definition == "layer.dense":
-                lines.append(
-                    f"        {name} = nn.Dense({int(params.get('units', 32))}, use_bias={bool(params.get('use_bias', True))!r}, name={name!r})({source})"
-                )
-                activation = str(params.get("activation", "linear"))
-                if activation != "linear":
-                    lines.append(f"        {name} = {activation_function(activation)}({name})")
-            elif definition == "layer.activation":
-                lines.append(
-                    f"        {name} = {activation_function(str(params.get('activation', 'relu')))}({source})"
-                )
-            elif definition == "layer.dropout":
-                lines.append(
-                    f"        {name} = nn.Dropout(rate={float(params.get('rate', 0.5))!r}, deterministic=True, name={name!r})({source})"
-                )
-            elif definition == "layer.flatten":
-                lines.append(f"        {name} = jnp.reshape({source}, ({source}.shape[0], -1))")
-            elif definition == "layer.reshape":
-                target_shape = tuple(int(value) for value in params.get("target_shape", [-1]))
-                lines.append(
-                    f"        {name} = jnp.reshape({source}, ({source}.shape[0],) + {target_shape!r})"
-                )
-            elif definition == "layer.permute":
-                axes = tuple(int(value) for value in params.get("axes", [2, 1]))
-                lines.append(f"        {name} = jnp.transpose({source}, (0,) + {axes!r})")
-            elif definition == "layer.repeat":
-                repeats = int(params.get("repeats", 2))
-                axis = int(params.get("axis", 1))
-                if axis == 1:
-                    lines.append(
-                        f"        {name} = jnp.repeat({source}[:, None, :], {repeats!r}, axis=1)"
-                    )
-                else:
-                    lines.append(
-                        f"        {name} = jnp.repeat({source}, {repeats!r}, axis={axis!r})"
-                    )
             elif definition == "layer.prelu":
                 initializer = params.get("alpha_initializer", "zeros")
                 initializer_expression = self._initializer_expression(initializer, "zeros")
@@ -771,52 +697,8 @@ class NativeJaxSourceExporter(SourceExporter):
                 lines.append(
                     f"        {name} = nn.LayerNorm(use_scale={bool(params.get('scale', True))!r}, use_bias={bool(params.get('center', True))!r}, epsilon={float(params.get('epsilon', 0.001))!r}, reduction_axes={axes!r}, feature_axes={axes!r}, name={name!r})({source})"
                 )
-            elif definition == "conv.conv1d":
-                data_format = str(params.get("data_format", "channels_last"))
-                if data_format == "channels_first":
-                    lines.append(f"        {name}_input = {source}.transpose(0, 2, 1)")
-                else:
-                    lines.append(f"        {name}_input = {source}")
-                kernel_size = params.get("kernel_size", [3])
-                strides = params.get("strides", [1])
-                dilation = params.get("dilation_rate", [1])
-                if not isinstance(kernel_size, list) or len(cast(list[Any], kernel_size)) != 1:
-                    raise ValueError("Native JAX Conv1D expects one kernel_size value")
-                if not isinstance(strides, list) or len(cast(list[Any], strides)) != 1:
-                    raise ValueError("Native JAX Conv1D expects one strides value")
-                if not isinstance(dilation, list) or len(cast(list[Any], dilation)) != 1:
-                    raise ValueError("Native JAX Conv1D expects one dilation_rate value")
-                padding = str(params.get("padding", "same")).upper()
-                lines.append(
-                    f"        {name} = nn.Conv(features={int(params.get('filters', 32))}, kernel_size={(int(cast(int, kernel_size[0])),)!r}, strides={(int(cast(int, strides[0])),)!r}, kernel_dilation={(int(cast(int, dilation[0])),)!r}, padding={padding!r}, feature_group_count={int(params.get('groups', 1))}, use_bias={bool(params.get('use_bias', True))!r}, name={name!r})({name}_input)"
-                )
-                if data_format == "channels_first":
-                    lines.append(f"        {name} = {name}.transpose(0, 2, 1)")
-                activation = str(params.get("activation", "linear"))
-                if activation != "linear":
-                    lines.append(f"        {name} = {activation_function(activation)}({name})")
-            elif definition == "conv.conv2d":
-                data_format = str(params.get("data_format", "channels_last"))
-                if data_format == "channels_first":
-                    lines.append(f"        {name}_input = {source}.transpose(0, 2, 3, 1)")
-                else:
-                    lines.append(f"        {name}_input = {source}")
-                padding = str(params.get("padding", "same")).upper()
-                kernel_size = tuple(params.get("kernel_size", [3, 3]))
-                strides = tuple(params.get("strides", [1, 1]))
-                dilation = tuple(params.get("dilation_rate", [1, 1]))
-                if int(params.get("groups", 1)) != 1:
-                    raise ValueError("Native JAX Conv2D currently supports groups=1 only")
-                lines.append(
-                    f"        {name} = nn.Conv(features={int(params.get('filters', 32))}, kernel_size={kernel_size!r}, strides={strides!r}, input_dilation={dilation!r}, padding={padding!r}, use_bias={bool(params.get('use_bias', True))!r}, name={name!r})({name}_input)"
-                )
-                if data_format == "channels_first":
-                    lines.append(f"        {name} = {name}.transpose(0, 3, 1, 2)")
-                activation = str(params.get("activation", "linear"))
-                if activation != "linear":
-                    lines.append(f"        {name} = {activation_function(activation)}({name})")
-            elif definition in {"conv.conv3d", "conv.depthwise", "conv.separable"}:
-                dimensions = 3 if definition == "conv.conv3d" else int(params.get("dimensions", 2))
+            elif definition in {"conv.depthwise", "conv.separable"}:
+                dimensions = int(params.get("dimensions", 2))
                 if source_spec is None or source_spec.rank != dimensions + 2:
                     raise ValueError(
                         f"Native JAX {definition} node {node.id} expects a rank {dimensions + 2} input"
@@ -843,11 +725,7 @@ class NativeJaxSourceExporter(SourceExporter):
                     params, "dilation_rate", dimensions, [1] * dimensions
                 )
                 use_bias = bool(params.get("use_bias", True))
-                if definition == "conv.conv3d":
-                    lines.append(
-                        f"        {name} = nn.Conv(features={int(params.get('filters', 32))}, kernel_size={kernel_size!r}, strides={strides!r}, kernel_dilation={dilation!r}, padding={padding!r}, feature_group_count={int(params.get('groups', 1))}, use_bias={use_bias!r}, name={name!r})({name}_input)"
-                    )
-                elif definition == "conv.depthwise":
+                if definition == "conv.depthwise":
                     depth_multiplier = int(params.get("depth_multiplier", 1))
                     lines.append(
                         f"        {name} = nn.Conv(features={input_channels * depth_multiplier}, kernel_size={kernel_size!r}, strides={strides!r}, kernel_dilation={dilation!r}, padding={padding!r}, feature_group_count={input_channels}, use_bias={use_bias!r}, name={name!r})({name}_input)"
@@ -1314,8 +1192,6 @@ class NativeJaxSourceExporter(SourceExporter):
                 lines.append(f"        {name} = {current}")
             elif definition == "transformer.attention_mask":
                 lines.append(f"        {name} = {source}")
-            elif definition == "transformer.residual":
-                lines.append(f"        {name} = sum([{', '.join(source_vars)}])")
             elif definition == "transformer.positional_encoding":
                 if str(params.get("mode", "sinusoidal")) == "learned":
                     if source_spec is None or source_spec.rank != 3:
@@ -1357,12 +1233,8 @@ class NativeJaxSourceExporter(SourceExporter):
                 )
                 if not bool(params.get("return_sequences", False)):
                     lines.append(f"        {name} = {name}[:, -1, :]")
-            elif definition in {"merge.add", "merge.residual", "merge.skip"}:
+            elif definition == "merge.residual":
                 lines.append(f"        {name} = sum([{', '.join(source_vars)}])")
-            elif definition == "merge.concatenate":
-                lines.append(
-                    f"        {name} = jnp.concatenate([{', '.join(source_vars)}], axis={int(params.get('axis', -1))!r})"
-                )
             elif manifest.semantic_role == "output_adapter":
                 lines.append(f"        {name} = {source}")
             else:

@@ -8,7 +8,6 @@ from .contracts import (
     NodeEmitterContext,
     NodeEmitterRegistry,
     emit_multi_output_assignment,
-    safe_index_expression,
 )
 
 
@@ -34,17 +33,6 @@ def _parameter(context: NodeEmitterContext) -> EmissionResult:
             context.materialized_output_ports[
                 0
             ].id: f"self.{context.canonical_ir_node.variable_name}"
-        }
-    )
-
-
-###############################################################################
-def _index(context: NodeEmitterContext) -> EmissionResult:
-    source = next(iter(context.input_expressions_by_target_port.values()))
-    expression = safe_index_expression(context.normalized_parameters.get("expression", ":"))
-    return EmissionResult(
-        output_expressions={
-            context.materialized_output_ports[0].id: expression.replace("x", source, 1)
         }
     )
 
@@ -241,7 +229,6 @@ def build_registry() -> NodeEmitterRegistry:
     authoritative_adapters = {
         "constant",
         "parameter",
-        "index",
         "average",
         "split",
         "detection",
@@ -260,7 +247,6 @@ def build_registry() -> NodeEmitterRegistry:
         "identity": _simple,
         "constant": _constant,
         "parameter": _parameter,
-        "index": _index,
         "average": _average,
         "split": _split,
         "detection": _detection,
@@ -293,7 +279,6 @@ def build_registry() -> NodeEmitterRegistry:
         "feed_forward": _simple,
         "transformer_block": _simple,
         "positional_encoding": _simple,
-        "residual": _simple,
         "safe_expression": _simple,
     }.items():
         registry.register(adapter, emitter, authoritative=adapter in authoritative_adapters)
@@ -302,7 +287,6 @@ def build_registry() -> NodeEmitterRegistry:
     registry.declare_parameter_ids("average", set())
     registry.declare_parameter_ids("split", {"sections", "axis"})
     registry.declare_parameter_ids("detection", set())
-    registry.declare_parameter_ids("index", {"expression"})
     registry.declare_parameter_ids("activation", {"activation", "dtype"})
     registry.declare_parameter_ids("dropout", {"dtype"})
     registry.declare_parameter_ids("flatten", {"data_format", "dtype"})

@@ -22,7 +22,6 @@ from domain.tensor import TensorSpec
 from exporters.base import SourceExporter
 from exporters.node_emitters import NodeEmitterContext, registry_for_backend
 from validation.output_resolution import resolved_outputs, selected_output_value
-from validation.safe_expression import normalize_index_expression, validate_safe_expression
 
 
 ###############################################################################
@@ -128,13 +127,6 @@ class NativeTensorFlowSourceExporter(SourceExporter):
         if axis < 0 or axis >= rank:
             raise ValueError(f"Normalization axis {value} is outside rank {rank}")
         return axis
-
-    # -------------------------------------------------------------------------
-    @staticmethod
-    def _index_expression(value: object) -> str:
-        expression = normalize_index_expression(value if isinstance(value, str) else ":")
-        validate_safe_expression(expression)
-        return expression
 
     # -------------------------------------------------------------------------
     @staticmethod
@@ -1550,37 +1542,6 @@ class NativeTensorFlowSourceExporter(SourceExporter):
             elif manifest.source_kind == "runtime_input":
                 expression = "inputs" if len(ir.input_node_ids) == 1 else f"inputs[{node.id!r}]"
                 lines.append(f"        {name} = {expression}")
-            elif definition in {"input.constant", "input.parameter"}:
-                lines.append(f"        {name} = self.{name}")
-            elif definition == "math.index":
-                expression = self._index_expression(params.get("expression", ":"))
-                lines.append(f"        {name} = {expression.replace('x', source, 1)}")
-            elif definition == "merge.average":
-                lines.append(
-                    f"        {name} = tf.add_n([{', '.join(source_vars)}]) / {len(source_vars)!r}"
-                )
-            elif definition == "merge.split":
-                lines.append(
-                    f"        {name} = tf.split({source}, num_or_size_splits={int(params.get('sections', 2))!r}, axis={int(params.get('axis', -1))!r})"
-                )
-            elif definition == "output.detection":
-                lines.append(f"        {name} = ({', '.join(source_vars)})")
-            elif definition == "layer.dense":
-                lines.append(f"        {name} = tf.matmul({source}, self.{name}_kernel)")
-                lines.append(
-                    f"        if self.{name}_bias is not None: {name} = {name} + self.{name}_bias"
-                )
-                activation = str(params.get("activation", "linear"))
-                if activation != "linear":
-                    lines.append(f"        {name} = _activation({name}, {activation!r})")
-            elif definition == "layer.activation":
-                lines.append(
-                    f"        {name} = _activation({source}, {str(params.get('activation', 'relu'))!r})"
-                )
-            elif definition == "layer.dropout":
-                lines.append(f"        {name} = {source}")
-            elif definition == "layer.flatten":
-                lines.append(f"        {name} = tf.reshape({source}, [tf.shape({source})[0], -1])")
             elif definition == "layer.prelu":
                 alpha_shape = [
                     1,
@@ -1628,25 +1589,6 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                     f"        if self.{name}_beta is not None: {name}_current = {name}_current + tf.reshape(self.{name}_beta, self.{name}_broadcast)"
                 )
                 lines.append(f"        {name} = tf.transpose({name}_current, self.{name}_inverse)")
-            elif definition == "layer.reshape":
-                target_shape = [int(value) for value in params.get("target_shape", [-1])]
-                lines.append(
-                    f"        {name} = tf.reshape({source}, [tf.shape({source})[0]] + {target_shape!r})"
-                )
-            elif definition == "layer.permute":
-                axes = [int(value) for value in params.get("axes", [2, 1])]
-                lines.append(f"        {name} = tf.transpose({source}, [0] + {axes!r})")
-            elif definition == "layer.repeat":
-                repeats = int(params.get("repeats", 2))
-                axis = int(params.get("axis", 1))
-                if axis == 1:
-                    lines.append(
-                        f"        {name} = tf.repeat(tf.expand_dims({source}, axis=1), {repeats!r}, axis=1)"
-                    )
-                else:
-                    lines.append(
-                        f"        {name} = tf.repeat({source}, {repeats!r}, axis={axis!r})"
-                    )
             elif definition == "layer.embedding":
                 lines.append(
                     f"        {name} = tf.gather(self.{name}_table, tf.cast({source}, tf.int32))"
@@ -1682,43 +1624,6 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                 lines.append(
                     f"        if self.{name}_beta is not None: {name} = {name} + tf.reshape(self.{name}_beta, self.{name}_broadcast)"
                 )
-            elif definition == "conv.conv1d":
-                kernel_size = int(params.get("kernel_size", [3])[0])
-                strides = int(params.get("strides", [1])[0])
-                dilation = int(params.get("dilation_rate", [1])[0])
-                padding = str(params.get("padding", "same"))
-                data_format = str(params.get("data_format", "channels_last"))
-                groups = int(params.get("groups", 1))
-                lines.append(
-                    f"        {name} = _conv1d({source}, self.{name}_kernel, self.{name}_bias, {strides!r}, {dilation!r}, {padding!r}, {data_format!r}, {groups!r})"
-                )
-                activation = str(params.get("activation", "linear"))
-                if activation != "linear":
-                    lines.append(f"        {name} = _activation({name}, {activation!r})")
-            elif definition == "conv.conv2d":
-                kernel_size = self._spatial_tuple(params, "kernel_size", [3, 3])
-                strides = self._spatial_tuple(params, "strides", [1, 1])
-                dilation = self._spatial_tuple(params, "dilation_rate", [1, 1])
-                padding = str(params.get("padding", "same"))
-                data_format = str(params.get("data_format", "channels_last"))
-                lines.append(
-                    f"        {name} = _conv2d({source}, self.{name}_kernel, self.{name}_bias, {strides!r}, {dilation!r}, {padding!r}, {data_format!r})"
-                )
-                activation = str(params.get("activation", "linear"))
-                if activation != "linear":
-                    lines.append(f"        {name} = _activation({name}, {activation!r})")
-            elif definition == "conv.conv3d":
-                strides = self._spatial_values(params, "strides", 3, [1, 1, 1])
-                dilation = self._spatial_values(params, "dilation_rate", 3, [1, 1, 1])
-                padding = str(params.get("padding", "same"))
-                data_format = str(params.get("data_format", "channels_last"))
-                groups = int(params.get("groups", 1))
-                lines.append(
-                    f"        {name} = _conv3d({source}, self.{name}_kernel, self.{name}_bias, {strides!r}, {dilation!r}, {padding!r}, {data_format!r}, {groups!r})"
-                )
-                activation = str(params.get("activation", "linear"))
-                if activation != "linear":
-                    lines.append(f"        {name} = _activation({name}, {activation!r})")
             elif definition == "conv.depthwise":
                 dimensions = int(params.get("dimensions", 2))
                 strides = self._spatial_values(params, "strides", dimensions, [1] * dimensions)
@@ -1980,8 +1885,6 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                 )
             elif definition == "transformer.attention_mask":
                 lines.append(f"        {name} = {source}")
-            elif definition == "transformer.residual":
-                lines.append(f"        {name} = tf.add_n([{', '.join(source_vars)}])")
             elif definition == "transformer.positional_encoding":
                 if str(params.get("mode", "sinusoidal")) == "learned":
                     lines.append(f"        {name} = {source} + self.{name}_embedding[None, :, :]")
@@ -2004,12 +1907,8 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                 lines.append(
                     f"        {name} = _gru({source}, self.{name}_kernel, self.{name}_bias, {int(params.get('units', 64))}, {bool(params.get('return_sequences', False))!r})"
                 )
-            elif definition in {"merge.add", "merge.residual", "merge.skip"}:
+            elif definition == "merge.residual":
                 lines.append(f"        {name} = tf.add_n([{', '.join(source_vars)}])")
-            elif definition == "merge.concatenate":
-                lines.append(
-                    f"        {name} = tf.concat([{', '.join(source_vars)}], axis={int(params.get('axis', -1))!r})"
-                )
             elif manifest.semantic_role == "output_adapter":
                 lines.append(f"        {name} = {source}")
             else:

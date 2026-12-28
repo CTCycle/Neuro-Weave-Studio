@@ -371,7 +371,7 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo } from '
       await writeFile(path.join(evidenceDir, `${candidate.name}-browser-errors.json`), JSON.stringify({ browser_errors: browserErrors, failed_requests: failedRequests }, null, 2))
     }
 
-    const browserSmokeDefinitionIds = new Set(['math.power', 'math.add', 'math.matmul', 'math.argmin', 'math.reduce', 'math.cast', 'math.transpose', 'math.expression', 'math.slice', 'math.index'])
+    const browserSmokeDefinitionIds = new Set(['math.power', 'math.add', 'math.matmul', 'math.argmin', 'math.reduce', 'math.cast', 'math.transpose', 'math.expression', 'math.slice'])
 
     const mathematicalCases: MathematicalCase[] = [
       { name: 'nw-t3-10-abs-keras-pytorch', displayName: 'Absolute Value', definitionId: 'math.abs', kerasEnabled: true, inputShapes: [[4]], expectedStaticShape: [null, 4], expectedRuntimeShape: [1, 4], expectedDtype: 'float32', worker: { api: 'keras', backend: 'pytorch', device_id: 'cpu' } },
@@ -398,12 +398,8 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo } from '
       { name: 'nw-t3-10-expression-native-pytorch', displayName: 'Safe Mathematical Expression', definitionId: 'math.expression', kerasEnabled: false, inputShapes: [[4]], expectedStaticShape: [null, 4], expectedRuntimeShape: [1, 4], expectedDtype: 'float32', parameterOverrides: { expression: 'x * 2 + 1' }, worker: { api: 'native', backend: 'pytorch', device_id: 'cpu' } },
       { name: 'nw-t3-10-slice-keras-pytorch', displayName: 'Tensor Slicing', definitionId: 'math.slice', kerasEnabled: true, inputShapes: [[4, 3]], expectedStaticShape: [null, 2, 3], expectedRuntimeShape: [1, 2, 3], expectedDtype: 'float32', parameterOverrides: { expression: 'x[:, 1:3]' }, worker: { api: 'keras', backend: 'pytorch', device_id: 'cpu' } },
       { name: 'nw-t3-10-slice-native-pytorch', displayName: 'Tensor Slicing', definitionId: 'math.slice', kerasEnabled: false, inputShapes: [[4, 3]], expectedStaticShape: [null, 2, 3], expectedRuntimeShape: [1, 2, 3], expectedDtype: 'float32', parameterOverrides: { expression: 'x[:, 1:3]' }, worker: { api: 'native', backend: 'pytorch', device_id: 'cpu' } },
-      { name: 'nw-t3-10-index-keras-pytorch', displayName: 'Tensor Indexing', definitionId: 'math.index', kerasEnabled: true, inputShapes: [[4, 3]], expectedStaticShape: [null, 2, 3], expectedRuntimeShape: [1, 2, 3], expectedDtype: 'float32', parameterOverrides: { expression: 'x[:, 1:3]' }, worker: { api: 'keras', backend: 'pytorch', device_id: 'cpu' } },
-      { name: 'nw-t3-10-index-native-pytorch', displayName: 'Tensor Indexing', definitionId: 'math.index', kerasEnabled: false, inputShapes: [[4, 3]], expectedStaticShape: [null, 2, 3], expectedRuntimeShape: [1, 2, 3], expectedDtype: 'float32', parameterOverrides: { expression: 'x[:, 1:3]' }, worker: { api: 'native', backend: 'pytorch', device_id: 'cpu' } },
       { name: 'nw-t3-15-divide-keras-pytorch', displayName: 'Divide', definitionId: 'math.divide', kerasEnabled: true, inputShapes: [[2, 3], [2, 3]], expectedStaticShape: [null, 2, 3], expectedRuntimeShape: [1, 2, 3], expectedDtype: 'float32', worker: { api: 'keras', backend: 'pytorch', device_id: 'cpu' } },
       { name: 'nw-t3-15-divide-native-pytorch', displayName: 'Divide', definitionId: 'math.divide', kerasEnabled: false, inputShapes: [[2, 3], [2, 3]], expectedStaticShape: [null, 2, 3], expectedRuntimeShape: [1, 2, 3], expectedDtype: 'float32', worker: { api: 'native', backend: 'pytorch', device_id: 'cpu' } },
-      { name: 'nw-t3-15-dot-keras-pytorch', displayName: 'Dot Product', definitionId: 'math.dot', kerasEnabled: true, inputShapes: [[2, 3], [3, 2]], expectedStaticShape: [null, 2, 2], expectedRuntimeShape: [1, 2, 2], expectedDtype: 'float32', worker: { api: 'keras', backend: 'pytorch', device_id: 'cpu' } },
-      { name: 'nw-t3-15-dot-native-pytorch', displayName: 'Dot Product', definitionId: 'math.dot', kerasEnabled: false, inputShapes: [[2, 3], [3, 2]], expectedStaticShape: [null, 2, 2], expectedRuntimeShape: [1, 2, 2], expectedDtype: 'float32', worker: { api: 'native', backend: 'pytorch', device_id: 'cpu' } },
       { name: 'nw-t3-15-maximum-keras-pytorch', displayName: 'Maximum', definitionId: 'math.maximum', kerasEnabled: true, inputShapes: [[2, 3], [2, 3]], expectedStaticShape: [null, 2, 3], expectedRuntimeShape: [1, 2, 3], expectedDtype: 'float32', worker: { api: 'keras', backend: 'pytorch', device_id: 'cpu' } },
       { name: 'nw-t3-15-maximum-native-pytorch', displayName: 'Maximum', definitionId: 'math.maximum', kerasEnabled: false, inputShapes: [[2, 3], [2, 3]], expectedStaticShape: [null, 2, 3], expectedRuntimeShape: [1, 2, 3], expectedDtype: 'float32', worker: { api: 'native', backend: 'pytorch', device_id: 'cpu' } },
       { name: 'nw-t3-15-minimum-keras-pytorch', displayName: 'Minimum', definitionId: 'math.minimum', kerasEnabled: true, inputShapes: [[2, 3], [2, 3]], expectedStaticShape: [null, 2, 3], expectedRuntimeShape: [1, 2, 3], expectedDtype: 'float32', worker: { api: 'keras', backend: 'pytorch', device_id: 'cpu' } },
@@ -416,8 +412,6 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo } from '
       { name: 'nw-t3-16-concatenate-native-pytorch', displayName: 'Concatenate', definitionId: 'math.concatenate', kerasEnabled: false, inputShapes: [[2, 3], [2, 4]], expectedStaticShape: [null, 2, 7], expectedRuntimeShape: [1, 2, 7], expectedDtype: 'float32', parameterOverrides: { axis: -1 }, worker: { api: 'native', backend: 'pytorch', device_id: 'cpu' } },
       { name: 'nw-t3-16-flatten-keras-pytorch', displayName: 'Flatten', definitionId: 'math.flatten', kerasEnabled: true, inputShapes: [[2, 3]], expectedStaticShape: [null, 6], expectedRuntimeShape: [1, 6], expectedDtype: 'float32', worker: { api: 'keras', backend: 'pytorch', device_id: 'cpu' } },
       { name: 'nw-t3-16-flatten-native-pytorch', displayName: 'Flatten', definitionId: 'math.flatten', kerasEnabled: false, inputShapes: [[2, 3]], expectedStaticShape: [null, 6], expectedRuntimeShape: [1, 6], expectedDtype: 'float32', worker: { api: 'native', backend: 'pytorch', device_id: 'cpu' } },
-      { name: 'nw-t3-16-ravel-keras-pytorch', displayName: 'Ravel', definitionId: 'math.ravel', kerasEnabled: true, inputShapes: [[2, 3]], expectedStaticShape: [null, 6], expectedRuntimeShape: [1, 6], expectedDtype: 'float32', worker: { api: 'keras', backend: 'pytorch', device_id: 'cpu' } },
-      { name: 'nw-t3-16-ravel-native-pytorch', displayName: 'Ravel', definitionId: 'math.ravel', kerasEnabled: false, inputShapes: [[2, 3]], expectedStaticShape: [null, 6], expectedRuntimeShape: [1, 6], expectedDtype: 'float32', worker: { api: 'native', backend: 'pytorch', device_id: 'cpu' } },
       { name: 'nw-t3-16-repeat-keras-pytorch', displayName: 'Repeat', definitionId: 'math.repeat', kerasEnabled: true, inputShapes: [[2, 3]], expectedStaticShape: [null, 2, 6], expectedRuntimeShape: [1, 2, 6], expectedDtype: 'float32', parameterOverrides: { repeats: 2, axis: 2 }, worker: { api: 'keras', backend: 'pytorch', device_id: 'cpu' } },
       { name: 'nw-t3-16-repeat-native-pytorch', displayName: 'Repeat', definitionId: 'math.repeat', kerasEnabled: false, inputShapes: [[2, 3]], expectedStaticShape: [null, 2, 6], expectedRuntimeShape: [1, 2, 6], expectedDtype: 'float32', parameterOverrides: { repeats: 2, axis: 2 }, worker: { api: 'native', backend: 'pytorch', device_id: 'cpu' } },
       { name: 'nw-t3-16-reshape-keras-pytorch', displayName: 'Reshape', definitionId: 'math.reshape', kerasEnabled: true, inputShapes: [[2, 3]], expectedStaticShape: [null, 3, 2], expectedRuntimeShape: [1, 3, 2], expectedDtype: 'float32', parameterOverrides: { target_shape: [3, 2] }, worker: { api: 'keras', backend: 'pytorch', device_id: 'cpu' } },
@@ -452,15 +446,14 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo } from '
             implementations: Record<string, { supported?: boolean; adapter?: string | null; symbol?: string | null }>
           }>
         }
-        const selectedIds = ['math.abs', 'math.power', 'math.softmax', 'math.add', 'math.argmin', 'math.reduce', 'math.cast', 'math.transpose', 'math.expand_dims', 'math.expression', 'math.slice', 'math.index']
+        const selectedIds = ['math.abs', 'math.power', 'math.softmax', 'math.add', 'math.argmin', 'math.reduce', 'math.cast', 'math.transpose', 'math.expand_dims', 'math.expression', 'math.slice']
         const selected = selectedIds.map((id) => catalog.nodes.find((item) => item.id === id))
         expect(selected.every(Boolean)).toBe(true)
         for (const item of selected) {
           expect(item?.category).toBe('mathematical')
           expect(item?.implementations.keras?.supported).toBe(true)
           expect(item?.implementations.pytorch?.supported).toBe(true)
-          if (item?.id === 'math.index') expect(item.operation).toBeNull()
-          else expect(item?.operation).toBeTruthy()
+          expect(item?.operation).toBeTruthy()
         }
         expect(selected.find((item) => item?.id === 'math.add')?.operation).toMatchObject({ family: 'elementwise', variadic: true })
         expect(selected.find((item) => item?.id === 'math.argmin')?.operation).toMatchObject({ family: 'reduction', shape_behavior: 'reduce' })
@@ -1004,7 +997,7 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo } from '
         const metadata = await refreshedMetadataResponse.json() as Record<string, unknown>
         const mathNodes = catalog.nodes.filter((item) => item.category === 'mathematical').sort((left, right) => left.id.localeCompare(right.id))
         const selectedIds = selectedDefinitions.map((definition) => definition.definitionId)
-        const carryForwardIds = ['math.abs', 'math.power', 'math.softmax', 'math.add', 'math.matmul', 'math.argmin', 'math.reduce', 'math.cast', 'math.transpose', 'math.expand_dims', 'math.expression', 'math.slice', 'math.index']
+        const carryForwardIds = ['math.abs', 'math.power', 'math.softmax', 'math.add', 'math.matmul', 'math.argmin', 'math.reduce', 'math.cast', 'math.transpose', 'math.expand_dims', 'math.expression', 'math.slice']
         const selected = selectedIds.map((id) => {
           const item = catalog.nodes.find((candidate) => candidate.id === id)
           expect(item, `${id} must exist in the live catalog`).toBeTruthy()
@@ -1424,7 +1417,7 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo } from '
         const discovery = [await ensureRuntimeLane(request, 'keras'), await ensureRuntimeLane(request, 'native')]
         const mathNodes = catalog.nodes.filter((item) => item.category === 'mathematical').sort((left, right) => left.id.localeCompare(right.id))
         const selectedIds = selectedDefinitions.map((definition) => definition.definitionId)
-        const carryForwardIds = ['math.abs', 'math.power', 'math.softmax', 'math.add', 'math.matmul', 'math.argmin', 'math.reduce', 'math.cast', 'math.transpose', 'math.expand_dims', 'math.expression', 'math.slice', 'math.index']
+        const carryForwardIds = ['math.abs', 'math.power', 'math.softmax', 'math.add', 'math.matmul', 'math.argmin', 'math.reduce', 'math.cast', 'math.transpose', 'math.expand_dims', 'math.expression', 'math.slice']
         const selected = selectedIds.map((id) => {
           const item = catalog.nodes.find((candidate) => candidate.id === id)
           expect(item, `${id} must exist in the live catalog`).toBeTruthy()

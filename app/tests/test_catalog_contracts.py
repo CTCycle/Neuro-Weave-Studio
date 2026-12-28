@@ -72,7 +72,6 @@ def test_keras_runtime_registry_covers_universal_runtime_adapters() -> None:
         for adapter in (
             "constant",
             "parameter",
-            "index",
             "average",
             "split",
             "detection",
@@ -87,7 +86,7 @@ def test_source_exporters_use_authoritative_manifest_adapters(backend: str) -> N
 
     assert all(
         registry.has_authoritative(adapter)
-        for adapter in ("constant", "parameter", "index", "average", "split", "detection")
+        for adapter in ("constant", "parameter", "average", "split", "detection")
     )
 
 
@@ -129,12 +128,12 @@ def test_catalog_adapter_audit_keeps_mapping_counts_separate_from_execution_proo
 
     assert report["evidence_basis"] == "declarative_catalog_and_registered_emitters_only"
     assert report["execution_proof"] is False
-    assert report["active_manifest_count"] == 149
+    assert report["active_manifest_count"] == 134
     for backend in ("keras", "tensorflow", "pytorch", "jax"):
         backend_report = report["backends"][backend]
-        assert backend_report["active_manifests"] == 149
+        assert backend_report["active_manifests"] == 134
         assert backend_report["catalog_mapping_counts"] == {
-            "verified": 149,
+            "verified": 134,
             "unsupported": 0,
             "unverified": 0,
             "missing": 0,
@@ -158,7 +157,7 @@ def test_catalog_adapter_audit_keeps_mapping_counts_separate_from_execution_proo
 def test_catalog_contract_is_unique_and_round_trips() -> None:
     catalog = get_node_catalog()
 
-    assert len(catalog.manifests) >= 145
+    assert len(catalog.manifests) == 134
     for manifest in catalog.manifests:
         assert len({port.id for port in manifest.inputs}) == len(manifest.inputs)
         assert len({port.id for port in manifest.outputs}) == len(manifest.outputs)
@@ -457,11 +456,6 @@ def test_native_shape_layer_mappings_are_declarative() -> None:
             "pytorch": "positional_encoding",
             "jax": "positional_encoding",
         },
-        "transformer.residual": {
-            "tensorflow": "residual",
-            "pytorch": "residual",
-            "jax": "residual",
-        },
     }
 
     for node_id, adapters in expected.items():
@@ -550,7 +544,6 @@ def test_pytorch_adapter_mappings_are_catalog_declarative() -> None:
         "input.tabular": "identity",
         "input.token": "identity",
         "merge.residual": "add",
-        "merge.skip": "add",
         "output.classification": "identity",
         "output.custom": "identity",
         "output.multi_head": "identity",

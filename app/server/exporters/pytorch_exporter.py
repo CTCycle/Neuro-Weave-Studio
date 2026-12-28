@@ -24,7 +24,6 @@ from exporters.node_emitters import NodeEmitterContext, registry_for_backend
 from exporters.node_emitters.pytorch import activation_function
 from validation.compile_configuration import pytorch_compilation_option
 from validation.output_resolution import resolved_outputs, selected_output_value
-from validation.safe_expression import normalize_index_expression, validate_safe_expression
 
 
 ###############################################################################
@@ -139,13 +138,6 @@ class PyTorchSourceExporter(SourceExporter):
         if axes != list(range(rank - len(axes), rank)):
             raise ValueError("PyTorch LayerNorm requires normalized axes at the end of the tensor")
         return axes
-
-    # -------------------------------------------------------------------------
-    @staticmethod
-    def _index_expression(value: object) -> str:
-        expression = normalize_index_expression(value if isinstance(value, str) else ":")
-        validate_safe_expression(expression)
-        return expression
 
     # -------------------------------------------------------------------------
     @staticmethod
@@ -1108,33 +1100,7 @@ class PyTorchSourceExporter(SourceExporter):
                 expression = "inputs" if len(ir.input_node_ids) == 1 else f"inputs[{node.id!r}]"
                 lines.append(f"        {name} = {expression}")
                 variables[item.node_id] = name
-            elif definition in {"input.constant", "input.parameter"}:
-                lines.append(f"        {name} = self.{name}")
-                variables[item.node_id] = name
-            elif definition == "math.index":
-                expression = self._index_expression(params.get("expression", ":"))
-                lines.append(f"        {name} = {expression.replace('x', source, 1)}")
-                variables[item.node_id] = name
-            elif definition == "merge.average":
-                lines.append(
-                    f"        {name} = torch.stack([{', '.join(source_vars)}], dim=0).sum(dim=0) / {len(source_vars)!r}"
-                )
-                variables[item.node_id] = name
-            elif definition == "merge.split":
-                lines.append(
-                    f"        {name} = torch.tensor_split({source}, {int(params.get('sections', 2))!r}, dim={int(params.get('axis', -1))!r})"
-                )
-                variables[item.node_id] = name
-            elif definition == "output.detection":
-                lines.append(f"        {name} = ({', '.join(source_vars)})")
-                variables[item.node_id] = name
-            elif definition in {
-                "layer.dense",
-                "layer.dropout",
-                "layer.flatten",
-                "layer.batch_norm",
-                "layer.layer_norm",
-            }:
+            elif definition in {"layer.batch_norm", "layer.layer_norm"}:
                 if definition == "layer.batch_norm" and source_spec is not None:
                     rank = source_spec.rank
                     axis = self._axis(params.get("axis", -1), rank)
@@ -1150,9 +1116,6 @@ class PyTorchSourceExporter(SourceExporter):
                         lines.append(f"        {name} = self.{name}({source})")
                 else:
                     lines.append(f"        {name} = self.{name}({source})")
-                activation = params.get("activation", "linear")
-                if definition == "layer.dense" and activation != "linear":
-                    lines.append(f"        {name} = {activation_function(str(activation))}({name})")
                 variables[item.node_id] = name
             elif definition == "layer.prelu":
                 alpha = f"self.{name}_alpha.reshape(self.{name}_alpha_broadcast)"
@@ -1193,82 +1156,11 @@ class PyTorchSourceExporter(SourceExporter):
                 )
                 lines.append(f"        {name} = {name}_current.movedim(1, self.{name}_axis)")
                 variables[item.node_id] = name
-            elif definition == "layer.reshape":
-                target_shape = tuple(int(value) for value in params.get("target_shape", [-1]))
-                lines.append(
-                    f"        {name} = torch.reshape({source}, ({source}.shape[0],) + {target_shape!r})"
-                )
-                variables[item.node_id] = name
-            elif definition == "layer.permute":
-                axes = tuple(int(value) for value in params.get("axes", [2, 1]))
-                lines.append(f"        {name} = {source}.permute((0,) + {axes!r})")
-                variables[item.node_id] = name
-            elif definition == "layer.repeat":
-                repeats = int(params.get("repeats", 2))
-                axis = int(params.get("axis", 1))
-                if axis == 1:
-                    lines.append(
-                        f"        {name} = {source}.unsqueeze(1).repeat(1, {repeats!r}, 1)"
-                    )
-                else:
-                    lines.append(
-                        f"        {name} = torch.repeat_interleave({source}, {repeats!r}, dim={axis!r})"
-                    )
-                variables[item.node_id] = name
             elif definition == "layer.embedding":
                 lines.append(f"        {name} = self.{name}({source}.long())")
                 variables[item.node_id] = name
-            elif definition == "conv.conv1d":
-                data_format = str(params.get("data_format", "channels_last"))
-                kernel_size = params.get("kernel_size", [3])
-                strides = params.get("strides", [1])
-                dilation = params.get("dilation_rate", [1])
-                kernel = int(kernel_size[0])
-                stride = int(strides[0])
-                dilation_value = int(dilation[0])
-                padding = str(params.get("padding", "same"))
-                conv_input = f"{name}_input"
-                lines.append(f"        {conv_input} = {source}")
-                if data_format == "channels_last":
-                    lines.append(
-                        f"        {conv_input} = {conv_input}.permute(0, 2, 1).contiguous()"
-                    )
-                if padding == "same":
-                    lines.append(
-                        f"        {conv_input} = _same_pad_1d({conv_input}, {kernel!r}, {stride!r}, {dilation_value!r})"
-                    )
-                lines.append(f"        {name} = self.{name}({conv_input})")
-                if data_format == "channels_last":
-                    lines.append(f"        {name} = {name}.permute(0, 2, 1).contiguous()")
-                activation = params.get("activation", "linear")
-                if activation != "linear":
-                    lines.append(f"        {name} = {activation_function(str(activation))}({name})")
-                variables[item.node_id] = name
-            elif definition == "conv.conv2d":
-                data_format = str(params.get("data_format", "channels_last"))
-                kernel_size = self._spatial_tuple(params, "kernel_size", [3, 3])
-                strides = self._spatial_tuple(params, "strides", [1, 1])
-                dilation = self._spatial_tuple(params, "dilation_rate", [1, 1])
-                padding = str(params.get("padding", "same"))
-                conv_input = f"{name}_input"
-                lines.append(f"        {conv_input} = {source}")
-                if data_format == "channels_last":
-                    lines.append(
-                        f"        {conv_input} = {conv_input}.permute(0, 3, 1, 2).contiguous()"
-                    )
-                if padding == "same":
-                    lines.append(
-                        f"        {conv_input} = _same_pad_2d({conv_input}, {kernel_size!r}, {strides!r}, {dilation!r})"
-                    )
-                lines.append(f"        {name} = self.{name}({conv_input})")
-                if data_format == "channels_last":
-                    lines.append(f"        {name} = {name}.permute(0, 2, 3, 1).contiguous()")
-                activation = params.get("activation", "linear")
-                if activation != "linear":
-                    lines.append(f"        {name} = {activation_function(str(activation))}({name})")
-                variables[item.node_id] = name
-            elif definition in {"conv.conv3d", "conv.depthwise", "conv.separable"}:
-                dimensions = 3 if definition == "conv.conv3d" else int(params.get("dimensions", 2))
+            elif definition in {"conv.depthwise", "conv.separable"}:
+                dimensions = int(params.get("dimensions", 2))
                 data_format = str(params.get("data_format", "channels_last"))
                 kernel_size = self._spatial_values(
                     params, "kernel_size", dimensions, [3] * dimensions
@@ -1400,11 +1292,6 @@ class PyTorchSourceExporter(SourceExporter):
                     )
                 else:
                     lines.append(f"        {name} = {current}")
-                variables[item.node_id] = name
-            elif definition == "layer.activation":
-                lines.append(
-                    f"        {name} = ({activation_function(str(params.get('activation', 'relu')))})({source})"
-                )
                 variables[item.node_id] = name
             elif definition == "recurrent.simple_rnn":
                 sequence_name = f"{name}_sequence"
@@ -1569,8 +1456,6 @@ class PyTorchSourceExporter(SourceExporter):
                 )
             elif definition == "transformer.attention_mask":
                 lines.append(f"        {name} = {source}")
-            elif definition == "transformer.residual":
-                lines.append(f"        {name} = sum([{', '.join(source_vars)}])")
             elif definition == "transformer.positional_encoding":
                 if str(params.get("mode", "sinusoidal")) == "learned":
                     lines.append(f"        {name} = {source} + self.{name}_embedding.unsqueeze(0)")
@@ -1587,14 +1472,8 @@ class PyTorchSourceExporter(SourceExporter):
                 if not params.get("return_sequences", False):
                     lines.append(f"        {name} = {name}[:, -1, :]")
                 variables[item.node_id] = name
-            elif definition in {"merge.add", "merge.residual", "merge.skip"}:
+            elif definition == "merge.residual":
                 lines.append(f"        {name} = {' + '.join(source_vars)}")
-                variables[item.node_id] = name
-            elif definition == "merge.concatenate":
-                axis = params.get("axis", -1)
-                lines.append(
-                    f"        {name} = torch.cat([{', '.join(source_vars)}], dim={axis!r})"
-                )
                 variables[item.node_id] = name
             elif manifest.semantic_role == "output_adapter":
                 lines.append(f"        {name} = {source}")

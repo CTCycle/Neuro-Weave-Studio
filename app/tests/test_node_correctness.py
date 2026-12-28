@@ -413,6 +413,16 @@ OPERATION_CASES: list[tuple[str, dict[str, Any], list[list[int]], Callable[..., 
 
 
 ###############################################################################
+def test_every_mathematical_node_has_a_numeric_reference() -> None:
+    covered = {case[0] for case in OPERATION_CASES} | {"math.gelu"}
+    nodes = {
+        item.id for item in get_node_catalog().manifests if item.id.startswith(("math.", "merge."))
+    }
+
+    assert nodes == covered
+
+
+###############################################################################
 @pytest.mark.parametrize("backend", [None, *native_parity_backends()])
 @pytest.mark.parametrize("case", OPERATION_CASES, ids=[case[0] for case in OPERATION_CASES])
 def test_operation_matches_numpy(

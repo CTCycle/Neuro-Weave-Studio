@@ -17,7 +17,6 @@ from domain.tensor import Dimension, TensorSpec
 from validation.graph_utils import ordered_incoming_edges, topological_order
 from validation.safe_expression import (
     SafeExpressionError,
-    normalize_index_expression,
     validate_safe_expression,
 )
 
@@ -1298,43 +1297,6 @@ def infer_shapes(
                 node.definition_id, "elementwise", input_specs[0].dtype, parameters
             )
             output = input_specs[0]
-        elif rule == "concatenate":
-            if len(input_specs) < 2:
-                raise ShapeInferenceError(f"{node_id} requires at least two inputs")
-            rank = input_specs[0].rank
-            if any(spec.rank != rank for spec in input_specs):
-                raise ShapeInferenceError("Concatenate inputs must have equal rank")
-            axis = _int_parameter(parameters, "axis", -1)
-            normalized_axis = _normalize_axis(
-                axis,
-                rank,
-                allow_endpoint=node.definition_id == "merge.stack",
-            )
-            if any(spec.dtype != input_specs[0].dtype for spec in input_specs[1:]):
-                raise ShapeInferenceError("Concatenate inputs must have the same dtype")
-            for index in range(rank):
-                if index == normalized_axis:
-                    continue
-                expected = input_specs[0].shape[index]
-                for spec in input_specs[1:]:
-                    actual = spec.shape[index]
-                    if isinstance(expected, int) and isinstance(actual, int) and expected != actual:
-                        raise ShapeInferenceError(
-                            "Concatenate inputs must match on every non-concatenated dimension"
-                        )
-            shape = list(input_specs[0].shape)
-            if node.definition_id == "merge.stack":
-                output = TensorSpec(
-                    shape=[*shape[:normalized_axis], len(input_specs), *shape[normalized_axis:]],
-                    dtype=input_specs[0].dtype,
-                )
-            else:
-                sizes = [spec.shape[normalized_axis] for spec in input_specs]
-                integer_sizes = [size for size in sizes if isinstance(size, int)]
-                shape[normalized_axis] = (
-                    sum(integer_sizes) if len(integer_sizes) == len(sizes) else None
-                )
-                output = TensorSpec(shape=shape, dtype=input_specs[0].dtype)
         elif rule == "split":
             if len(input_specs) != 1:
                 raise ShapeInferenceError(f"{node_id} requires exactly one input")
@@ -1469,88 +1431,26 @@ def infer_shapes(
                 output_dimension=output_dimension,
                 use_bias=bool(parameters.get("use_bias", True)),
             )
-        elif rule == "math":
-            if not input_specs:
-                raise ShapeInferenceError(f"{node_id} requires an input")
-            source = input_specs[0]
-            if node.definition_id == "math.argmax":
-                axis = _normalize_axis(_int_parameter(parameters, "axis", -1), source.rank)
-                output = TensorSpec(
-                    shape=[
-                        dimension for index, dimension in enumerate(source.shape) if index != axis
-                    ],
-                    dtype=DataType.INT64,
-                )
-            elif node.definition_id == "math.reduce":
-                axis = _normalize_axis(_int_parameter(parameters, "axis", -1), source.rank)
-                if bool(parameters.get("keepdims", False)):
-                    shape = list(source.shape)
-                    shape[axis] = 1
-                else:
-                    shape = [
-                        dimension for index, dimension in enumerate(source.shape) if index != axis
-                    ]
-                output = TensorSpec(shape=shape, dtype=source.dtype)
-            else:
-                if node.definition_id == "math.softmax":
-                    _normalize_axis(_int_parameter(parameters, "axis", -1), source.rank)
-                output = source
         elif rule == "transpose":
             if not input_specs:
                 raise ShapeInferenceError(f"{node_id} requires an input")
             source = input_specs[0]
             axes = parameters.get("axes", [])
-            if node.definition_id == "layer.permute":
-                if not isinstance(axes, list):
-                    raise ShapeInferenceError("Permute axes must be a list")
-                permute_axes = cast(list[Any], axes)
-                if len(permute_axes) != source.rank - 1:
-                    raise ShapeInferenceError("Permute axes must cover every non-batch dimension")
-                expected = list(range(1, source.rank))
-                if any(
-                    not isinstance(axis, int) or isinstance(axis, bool) for axis in permute_axes
-                ):
-                    raise ShapeInferenceError("Permute axes must contain integers")
-                integer_axes = [int(axis) for axis in permute_axes]
-                if sorted(integer_axes) != expected:
-                    raise ShapeInferenceError(
-                        "Permute axes must be a permutation of non-batch axes"
-                    )
-                output = TensorSpec(
-                    shape=[source.shape[0], *[source.shape[axis] for axis in integer_axes]],
-                    dtype=source.dtype,
-                )
-            else:
-                if axes == []:
-                    axes = list(reversed(range(source.rank)))
-                if not isinstance(axes, list):
-                    raise ShapeInferenceError("Transpose axes must be a list")
-                transpose_axes = cast(list[Any], axes)
-                if any(
-                    not isinstance(axis, int) or isinstance(axis, bool) for axis in transpose_axes
-                ):
-                    raise ShapeInferenceError("Transpose axes must contain integers")
-                integer_axes = [int(axis) for axis in transpose_axes]
-                if sorted(integer_axes) != list(range(source.rank)):
-                    raise ShapeInferenceError(
-                        "Transpose axes must be a permutation of the input rank"
-                    )
-                output = TensorSpec(
-                    shape=[source.shape[axis] for axis in integer_axes],
-                    dtype=source.dtype,
-                )
-        elif rule == "slice":
-            if not input_specs:
-                raise ShapeInferenceError(f"{node_id} requires an input")
-            source = input_specs[0]
-            if node.definition_id == "math.index":
-                expression = parameters.get("expression", ":")
-                if not isinstance(expression, str):
-                    raise ShapeInferenceError("Expression must be a string")
-                expression = normalize_index_expression(expression)
-                output = _expression_spec(source, expression)
-            else:
-                output = TensorSpec(shape=[None] * source.rank, dtype=source.dtype)
+            if not isinstance(axes, list):
+                raise ShapeInferenceError("Permute axes must be a list")
+            permute_axes = cast(list[Any], axes)
+            if len(permute_axes) != source.rank - 1:
+                raise ShapeInferenceError("Permute axes must cover every non-batch dimension")
+            expected = list(range(1, source.rank))
+            if any(not isinstance(axis, int) or isinstance(axis, bool) for axis in permute_axes):
+                raise ShapeInferenceError("Permute axes must contain integers")
+            integer_axes = [int(axis) for axis in permute_axes]
+            if sorted(integer_axes) != expected:
+                raise ShapeInferenceError("Permute axes must be a permutation of non-batch axes")
+            output = TensorSpec(
+                shape=[source.shape[0], *[source.shape[axis] for axis in integer_axes]],
+                dtype=source.dtype,
+            )
         elif rule == "output":
             if node.definition_id == "output.detection":
                 boxes = input_specs_by_port.get("boxes")

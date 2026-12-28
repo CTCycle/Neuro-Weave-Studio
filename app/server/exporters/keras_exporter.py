@@ -22,7 +22,6 @@ from domain.ports import materialized_outputs
 from exporters.base import SourceExporter
 from exporters.node_emitters import NodeEmitterContext, registry_for_backend
 from validation.output_resolution import output_selectors, resolved_outputs
-from validation.safe_expression import normalize_index_expression, validate_safe_expression
 
 
 ###############################################################################
@@ -52,13 +51,6 @@ class KerasSourceExporter(SourceExporter):
             elif actual != expected:
                 return False
         return True
-
-    # -------------------------------------------------------------------------
-    @staticmethod
-    def _index_expression(value: object) -> str:
-        expression = normalize_index_expression(value if isinstance(value, str) else ":")
-        validate_safe_expression(expression)
-        return expression
 
     # -------------------------------------------------------------------------
     @classmethod
@@ -634,49 +626,6 @@ class KerasSourceExporter(SourceExporter):
                 lines.append(
                     f"    {variable} = keras.Input(shape={feature_shape!r}, name={node.id!r}, dtype={parameters.get('dtype', 'float32')!r})"
                 )
-            elif definition == "input.constant":
-                anchor = next(
-                    (
-                        variables[prior.id]
-                        for prior in graph.nodes
-                        if prior.id in variables
-                        and catalog.get(prior.definition_id, prior.definition_version).source_kind
-                        == "runtime_input"
-                    ),
-                    None,
-                )
-                invocation = f"({anchor})" if anchor is not None else "()"
-                lines.append(
-                    f"    {variable} = ConstantSource(shape={parameters.get('shape', [1])!r}, value={parameters.get('value', 0)!r}, value_dtype={parameters.get('dtype', 'float32')!r}, name={node.id!r}){invocation}"
-                )
-            elif definition == "input.parameter":
-                anchor = next(
-                    (
-                        variables[prior.id]
-                        for prior in graph.nodes
-                        if prior.id in variables
-                        and catalog.get(prior.definition_id, prior.definition_version).source_kind
-                        == "runtime_input"
-                    ),
-                    None,
-                )
-                invocation = f"({anchor})" if anchor is not None else "()"
-                lines.append(
-                    f"    {variable} = ParameterSource(shape={parameters.get('shape', [1])!r}, initializer={parameters.get('initializer', 'zeros')!r}, value_dtype={parameters.get('dtype', 'float32')!r}, trainable={parameters.get('trainable', True)!r}, name={node.id!r}){invocation}"
-                )
-            elif definition == "math.index":
-                expression = self._index_expression(parameters.get("expression", ":"))
-                lines.append(f"    {variable} = {expression.replace('x', source, 1)}")
-            elif definition == "merge.average":
-                lines.append(
-                    f"    {variable} = keras.ops.sum(keras.ops.stack([{', '.join(inputs)}], axis=0), axis=0) / {len(inputs)!r}"
-                )
-            elif definition == "merge.split":
-                lines.append(
-                    f"    {variable} = keras.ops.split({source}, {int(parameters.get('sections', 2))!r}, axis={int(parameters.get('axis', -1))!r})"
-                )
-            elif definition == "output.detection":
-                lines.append(f"    {variable} = [{', '.join(inputs)}]")
             elif definition == "layer.dense":
                 kwargs = self._constructor_kwargs(
                     parameters,
@@ -884,32 +833,6 @@ class KerasSourceExporter(SourceExporter):
                     },
                 )
                 lines.append(f"    {variable} = layers.GroupNormalization({kwargs})({source})")
-            elif definition == "layer.reshape":
-                kwargs = self._constructor_kwargs(
-                    parameters,
-                    graph,
-                    {"name": node.id},
-                )
-                lines.append(
-                    f"    {variable} = layers.Reshape({tuple(parameters.get('target_shape', [-1]))!r}, {kwargs})({source})"
-                )
-            elif definition == "layer.permute":
-                kwargs = self._constructor_kwargs(parameters, graph, {"name": node.id})
-                lines.append(
-                    f"    {variable} = layers.Permute({tuple(parameters.get('axes', [2, 1]))!r}, {kwargs})({source})"
-                )
-            elif definition == "layer.repeat":
-                repeats = int(parameters.get("repeats", 2))
-                axis = int(parameters.get("axis", 1))
-                kwargs = self._constructor_kwargs(parameters, graph, {"name": node.id})
-                if axis == 1:
-                    lines.append(
-                        f"    {variable} = layers.RepeatVector({repeats!r}, {kwargs})({source})"
-                    )
-                else:
-                    lines.append(
-                        f"    {variable} = layers.Lambda(lambda value: keras.ops.repeat(value, {repeats!r}, axis={axis!r}), {kwargs})({source})"
-                    )
             elif definition == "layer.embedding":
                 kwargs = self._constructor_kwargs(
                     parameters,
@@ -1400,13 +1323,9 @@ class KerasSourceExporter(SourceExporter):
                 lines.append(
                     f"    {variable} = layers.MultiHeadAttention({kwargs})({query}, {value})"
                 )
-            elif definition in {"merge.add", "merge.residual", "merge.skip"}:
+            elif definition == "merge.residual":
                 lines.append(
                     f"    {variable} = layers.Add(name={node.id!r})([{', '.join(inputs)}])"
-                )
-            elif definition == "merge.concatenate":
-                lines.append(
-                    f"    {variable} = layers.Concatenate(axis={parameters.get('axis', -1)!r}, name={node.id!r})([{', '.join(inputs)}])"
                 )
             elif (
                 definition == "transformer.positional_encoding"
@@ -1729,10 +1648,6 @@ class KerasSourceExporter(SourceExporter):
                         )
                     current = next_current
                 lines.append(f"    {variable} = {current}")
-            elif definition == "transformer.residual":
-                lines.append(
-                    f"    {variable} = layers.Add({self._constructor_kwargs(parameters, graph, {'name': node.id})})([{', '.join(inputs)}])"
-                )
             elif (
                 definition == "transformer.attention_mask"
                 or manifest.semantic_role == "output_adapter"

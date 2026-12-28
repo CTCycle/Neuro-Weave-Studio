@@ -862,69 +862,6 @@
       "documentation_ref": "assets/docs/nodes/transformer_layers.md"
     },
     {
-      "id": "transformer.residual",
-      "version": 1,
-      "display_name": "Residual Connection",
-      "category": "transformer",
-      "description": "Residual Connection operation.",
-      "inputs": [
-        {
-          "id": "inputs",
-          "display_name": "Inputs",
-          "kind": "tensor_list",
-          "required": true,
-          "accepts_multiple": true,
-          "rank": null
-        }
-      ],
-      "outputs": [
-        {
-          "id": "output",
-          "display_name": "Output",
-          "kind": "tensor",
-          "required": true,
-          "accepts_multiple": false,
-          "rank": null
-        }
-      ],
-      "parameters": [],
-      "shape_rule": {
-        "kind": "merge_same",
-        "config": {}
-      },
-      "implementations": {
-        "keras": {
-          "supported": false,
-          "notes": "Cataloged for architecture design; source export mapping is not implemented in MVP.",
-          "execution_backends": {
-            "tensorflow": false,
-            "pytorch": false,
-            "jax": false
-          }
-        },
-        "tensorflow": {
-          "supported": false,
-          "notes": "Cataloged for architecture design; source export mapping is not implemented in MVP."
-        },
-        "pytorch": {
-          "supported": false,
-          "notes": "Cataloged for architecture design; source export mapping is not implemented in MVP."
-        },
-        "jax": {
-          "supported": false,
-          "notes": "Native JAX implementation is not available for this node."
-        }
-      },
-      "ui": {
-        "icon": "GitMerge",
-        "accent": "fuchsia",
-        "width": 250,
-        "height": 120
-      },
-      "deprecated": false,
-      "documentation_ref": "assets/docs/nodes/transformer_layers.md"
-    },
-    {
       "id": "transformer.attention_mask",
       "version": 1,
       "display_name": "Attention Mask",

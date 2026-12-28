@@ -11,7 +11,6 @@ from .contracts import (
     NodeEmitterRegistry,
     NodeRuntimeContext,
     emit_multi_output_assignment,
-    safe_index_expression,
 )
 
 
@@ -50,17 +49,6 @@ def _parameter(context: NodeEmitterContext) -> EmissionResult:
         f"name={context.canonical_ir_node.variable_name!r}){anchor}"
     )
     return EmissionResult(output_expressions={context.materialized_output_ports[0].id: expression})
-
-
-###############################################################################
-def _index(context: NodeEmitterContext) -> EmissionResult:
-    source = next(iter(context.input_expressions_by_target_port.values()))
-    expression = safe_index_expression(context.normalized_parameters.get("expression", ":"))
-    return EmissionResult(
-        output_expressions={
-            context.materialized_output_ports[0].id: expression.replace("x", source, 1)
-        }
-    )
 
 
 ###############################################################################
@@ -119,12 +107,6 @@ def _runtime_parameter(context: NodeRuntimeContext) -> Any:
     )
     anchor = context.runtime_services.get("anchor")
     return layer(anchor) if anchor is not None else layer()
-
-
-###############################################################################
-def _runtime_index(context: NodeRuntimeContext) -> Any:
-    expression = str(context.normalized_parameters.get("expression", ":"))
-    return context.runtime_services["evaluate_safe_index_expression"](expression, context.source)
 
 
 ###############################################################################
@@ -205,7 +187,6 @@ def build_registry() -> NodeEmitterRegistry:
     authoritative_adapters = {
         "constant",
         "parameter",
-        "index",
         "average",
         "split",
         "detection",
@@ -216,7 +197,6 @@ def build_registry() -> NodeEmitterRegistry:
     runtime_emitters = {
         "constant": _runtime_constant,
         "parameter": _runtime_parameter,
-        "index": _runtime_index,
         "average": _runtime_average,
         "split": _runtime_split,
         "detection": _runtime_detection,
@@ -225,7 +205,6 @@ def build_registry() -> NodeEmitterRegistry:
         "identity": _identity,
         "constant": _constant,
         "parameter": _parameter,
-        "index": _index,
         "average": _average,
         "split": _split,
         "detection": _detection,
@@ -265,7 +244,6 @@ def build_registry() -> NodeEmitterRegistry:
     registry.declare_parameter_ids("average", set())
     registry.declare_parameter_ids("split", {"sections", "axis"})
     registry.declare_parameter_ids("detection", set())
-    registry.declare_parameter_ids("index", {"expression"})
     registry.declare_parameter_ids(
         "keras_reshape", {"target_shape", "dtype", "trainable", "autocast"}
     )

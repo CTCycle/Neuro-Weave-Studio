@@ -95,7 +95,6 @@ def test_modern_nodes_are_canonical_catalog_entries() -> None:
     manifest_ids = {manifest.id for manifest in catalog.manifests}
 
     assert manifest_ids >= NEW_NODE_IDS
-    assert len(catalog.manifests) >= 149
 
     for definition_id in NEW_NODE_IDS:
         manifest = catalog.get(definition_id)
@@ -1192,7 +1191,6 @@ def test_native_conv1d_executes_with_exact_output_shape(backend: ExecutionBacken
         ("math.concatenate", [[2], [2]], {"axis": -1}, (1, 4)),
         ("math.matmul", [[3, 4], [4, 2]], {}, (1, 3, 2)),
         ("math.slice", [[4, 3]], {"expression": "x[:, 1:3]"}, (1, 2, 3)),
-        ("math.index", [[4, 3]], {"expression": "x[:, 1:3]"}, (1, 2, 3)),
     ],
 )
 @pytest.mark.parametrize("backend", list(ExecutionBackend))
@@ -1257,7 +1255,7 @@ def test_argmin_native_runtime_preserves_int64_output_dtype(backend: ExecutionBa
         ("math.cast", [[4]], {"dtype": "int32"}, [None, 4], "int32"),
         ("math.transpose", [[2, 3]], {"axes": [0, 2, 1]}, [None, 3, 2], "float32"),
         ("math.expand_dims", [[2, 3]], {"axis": 1}, [None, 1, 2, 3], "float32"),
-        ("math.index", [[4, 3]], {"expression": "x[:, 1:3]"}, [None, 2, 3], "float32"),
+        ("math.slice", [[4, 3]], {"expression": "x[:, 1:3]"}, [None, 2, 3], "float32"),
     ],
 )
 def test_selected_math_operations_infer_static_contract(

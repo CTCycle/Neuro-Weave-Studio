@@ -209,7 +209,7 @@ def _graph_from_config(document: Any) -> tuple[ModelGraph, str, list[str]]:
                     f"Keras layer '{layer_name}' references unknown layer '{inbound_name}'",
                 )
             target_port_id = (
-                "inputs" if definition_id in {"merge.add", "merge.concatenate"} else "input"
+                "inputs" if definition_id in {"math.add", "math.concatenate"} else "input"
             )
             if definition_id == "attention.multi_head":
                 target_port_id = (
@@ -309,24 +309,51 @@ def _map_layer(class_name: str, config: dict[str, Any]) -> tuple[str, dict[str, 
             {"shape": shape, "dtype": str(config.get("dtype") or "float32")},
             warnings,
         )
+    recurrent_keys = (
+        "units",
+        "activation",
+        "recurrent_activation",
+        "use_bias",
+        "dropout",
+        "recurrent_dropout",
+        "return_sequences",
+        "return_state",
+        "go_backwards",
+    )
     mappings: dict[str, tuple[str, tuple[str, ...]]] = {
         "Dense": ("layer.dense", ("units", "activation", "use_bias")),
         "Activation": ("layer.activation", ("activation",)),
         "Dropout": ("layer.dropout", ("rate",)),
         "Flatten": ("layer.flatten", ("data_format",)),
-        "BatchNormalization": ("layer.batch_norm", ("momentum", "epsilon")),
-        "LayerNormalization": ("layer.layer_norm", ("epsilon",)),
-        "Embedding": ("layer.embedding", ("input_dim", "output_dim")),
+        "BatchNormalization": (
+            "layer.batch_norm",
+            ("axis", "momentum", "epsilon", "center", "scale"),
+        ),
+        "LayerNormalization": ("layer.layer_norm", ("axis", "epsilon", "center", "scale")),
+        "Embedding": ("layer.embedding", ("input_dim", "output_dim", "mask_zero")),
         "Conv2D": (
             "conv.conv2d",
-            ("filters", "kernel_size", "padding", "activation", "data_format", "use_bias"),
+            (
+                "filters",
+                "kernel_size",
+                "strides",
+                "padding",
+                "data_format",
+                "dilation_rate",
+                "groups",
+                "activation",
+                "use_bias",
+            ),
         ),
-        "MaxPooling2D": ("conv.max_pool2d", ("pool_size",)),
-        "LSTM": ("recurrent.lstm", ("units", "return_sequences")),
-        "GRU": ("recurrent.gru", ("units", "return_sequences")),
-        "MultiHeadAttention": ("attention.multi_head", ("num_heads", "key_dim", "dropout")),
-        "Add": ("merge.add", ()),
-        "Concatenate": ("merge.concatenate", ("axis",)),
+        "MaxPooling2D": ("conv.max_pool2d", ("pool_size", "strides", "padding", "data_format")),
+        "LSTM": ("recurrent.lstm", (*recurrent_keys, "unit_forget_bias")),
+        "GRU": ("recurrent.gru", (*recurrent_keys, "reset_after")),
+        "MultiHeadAttention": (
+            "attention.multi_head",
+            ("num_heads", "key_dim", "value_dim", "dropout", "use_bias"),
+        ),
+        "Add": ("math.add", ()),
+        "Concatenate": ("math.concatenate", ("axis",)),
     }
     definition_id, keys = mappings[class_name]
     parameters: dict[str, Any] = {}
@@ -344,7 +371,13 @@ def _map_layer(class_name: str, config: dict[str, Any]) -> tuple[str, dict[str, 
                 "unsupported_parameter",
                 f"Keras layer parameter '{class_name}.{key}' is not a safe scalar value",
             )
-    return definition_id, parameters, []
+    ignored = sorted(
+        key
+        for key, value in config.items()
+        if key.endswith(("_regularizer", "_constraint")) and value is not None
+    )
+    warnings = [f"{key} was not imported; set it on the node." for key in ignored]
+    return definition_id, parameters, warnings
 
 
 ###############################################################################

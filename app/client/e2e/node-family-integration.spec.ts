@@ -520,7 +520,7 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo, type Lo
         node('left-input', 'input.tensor', 'Left input', { x: 48, y: 80 }, { shape: [4], dtype: 'float32' }),
         node('middle-input', 'input.tensor', 'Middle input', { x: 48, y: 240 }, { shape: [mismatch ? 5 : 4], dtype: 'float32' }),
         node('right-input', 'input.tensor', 'Right input', { x: 48, y: 400 }, { shape: [4], dtype: 'float32' }),
-        node('merge', definitionId ?? 'merge.add', 'Merge operation', { x: 560, y: 240 }, {}),
+        node('merge', definitionId ?? 'math.add', 'Merge operation', { x: 560, y: 240 }, {}),
         node('merged-output', 'output.custom', 'Merged output', { x: 1040, y: 240 }, {}),
       ]
       if (!definitionId) return graphShell(nodes)
@@ -721,14 +721,7 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo, type Lo
     }
 
     const arithmeticCases: MergeCase[] = [
-      { name: 'nw-t3-08-add-keras-pytorch', displayName: 'Add', definitionId: 'merge.add', kerasEnabled: true, worker: { api: 'keras', backend: 'pytorch', device_id: 'cpu' } },
-      { name: 'nw-t3-08-subtract-keras-pytorch', displayName: 'Subtract', definitionId: 'merge.subtract', kerasEnabled: true, worker: { api: 'keras', backend: 'pytorch', device_id: 'cpu' } },
-      { name: 'nw-t3-08-multiply-keras-pytorch', displayName: 'Multiply', definitionId: 'merge.multiply', kerasEnabled: true, worker: { api: 'keras', backend: 'pytorch', device_id: 'cpu' } },
-      { name: 'nw-t3-08-divide-keras-pytorch', displayName: 'Divide', definitionId: 'merge.divide', kerasEnabled: true, worker: { api: 'keras', backend: 'pytorch', device_id: 'cpu' } },
-      { name: 'nw-t3-08-maximum-keras-pytorch', displayName: 'Maximum', definitionId: 'merge.maximum', kerasEnabled: true, worker: { api: 'keras', backend: 'pytorch', device_id: 'cpu' } },
-      { name: 'nw-t3-08-minimum-keras-pytorch', displayName: 'Minimum', definitionId: 'merge.minimum', kerasEnabled: true, worker: { api: 'keras', backend: 'pytorch', device_id: 'cpu' } },
       { name: 'nw-t3-08-average-keras-pytorch', displayName: 'Average', definitionId: 'merge.average', kerasEnabled: true, worker: { api: 'keras', backend: 'pytorch', device_id: 'cpu' } },
-      { name: 'nw-t3-08-add-native-pytorch', displayName: 'Add', definitionId: 'merge.add', kerasEnabled: false, worker: { api: 'native', backend: 'pytorch', device_id: 'cpu' } },
       { name: 'nw-t3-08-average-native-pytorch', displayName: 'Average', definitionId: 'merge.average', kerasEnabled: false, worker: { api: 'native', backend: 'pytorch', device_id: 'cpu' } },
     ]
 
@@ -750,31 +743,14 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo, type Lo
           }>
         }
         const merge = catalog.nodes.filter((item) => item.category === 'merge').sort((left, right) => left.id.localeCompare(right.id))
-        expect(merge).toHaveLength(14)
-        const expectedIds = [
-          'merge.add', 'merge.average', 'merge.concatenate', 'merge.divide', 'merge.dot', 'merge.matmul',
-          'merge.maximum', 'merge.minimum', 'merge.multiply', 'merge.residual', 'merge.skip', 'merge.split',
-          'merge.stack', 'merge.subtract',
-        ]
-        expect(merge.map((item) => item.id)).toEqual(expectedIds)
-        const arithmetic = merge.filter((item) => [
-          'merge.add', 'merge.subtract', 'merge.multiply', 'merge.divide', 'merge.maximum', 'merge.minimum',
-        ].includes(item.id))
-        expect(arithmetic).toHaveLength(6)
-        for (const item of arithmetic) {
-          expect(item.operation).toMatchObject({ family: 'elementwise', shape_behavior: 'preserve', variadic: true })
-          expect(item.implementations.keras?.supported).toBe(true)
-          expect(item.implementations.tensorflow?.supported).toBe(true)
-          expect(item.implementations.pytorch?.supported).toBe(true)
-          expect(item.implementations.jax?.supported).toBe(true)
-        }
+        expect(merge.map((item) => item.id)).toEqual(['merge.average', 'merge.residual', 'merge.split'])
         const average = merge.find((item) => item.id === 'merge.average')!
         expect(average.implementations.keras).toMatchObject({ supported: true, adapter: 'average' })
         expect(average.implementations.pytorch).toMatchObject({ supported: true, adapter: 'average' })
 
         await page.goto('/builder')
         await expect(page.getByRole('heading', { name: 'Node catalog' })).toBeVisible()
-        await page.getByRole('button', { name: /Merge 14 nodes/ }).click()
+        await page.getByRole('button', { name: /Merge 3 nodes/ }).click()
         for (const item of merge) {
           await expect(page.getByRole('button', { name: new RegExp(`${item.display_name} ${item.id} ·`) })).toBeEnabled()
         }
@@ -785,7 +761,6 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo, type Lo
           catalog_count: catalog.nodes.length,
           catalog_fingerprint_sha256: createHash('sha256').update(JSON.stringify(catalog)).digest('hex'),
           merge,
-          arithmetic_ids: arithmetic.map((item) => item.id),
         }, null, 2))
       })
 
@@ -826,7 +801,7 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo, type Lo
         const fixture = await createProject(
           request,
           `Tier 3 arithmetic merge mismatch ${Date.now()}`,
-          fanInGraph('merge.add', true),
+          fanInGraph('math.add', true),
           true,
         )
         const browserErrors: string[] = []
@@ -853,7 +828,7 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo, type Lo
           await writeFile(path.join(evidenceDir, 'nw-t3-08-incompatible-fan-in.json'), JSON.stringify({
             case: 'nw-t3-08-incompatible-fan-in',
             project_id: fixture.id,
-            definition_id: 'merge.add',
+            definition_id: 'math.add',
             authored_shapes: { left: [4], middle: [5], right: [4] },
             validation,
             browser_errors: browserErrors,
@@ -1286,7 +1261,7 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo, type Lo
 
         await page.goto('/builder')
         await expect(page.getByRole('heading', { name: 'Node catalog' })).toBeVisible()
-        await page.getByRole('button', { name: /Transformer 10 nodes/ }).click()
+        await page.getByRole('button', { name: /Transformer 9 nodes/ }).click()
         for (const candidate of attentionCases.slice(0, 3)) {
           await expect(page.getByRole('button', {
             name: new RegExp(`${candidate.catalogNode} ${candidate.definitionId} · operation`),
@@ -3029,19 +3004,10 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo, type Lo
     }
 
     const structuralCases: StructuralCase[] = [
-      { name: 'nw-t3-09-concatenate-keras-pytorch', displayName: 'Concatenate', definitionId: 'merge.concatenate', kerasEnabled: true, inputShapes: [[2, 3], [2, 3]], expectedStaticShape: [null, 2, 6], expectedRuntimeShape: [1, 2, 6], worker: { api: 'keras', backend: 'pytorch', device_id: 'cpu' } },
-      { name: 'nw-t3-09-concatenate-native-pytorch', displayName: 'Concatenate', definitionId: 'merge.concatenate', kerasEnabled: false, inputShapes: [[2, 3], [2, 3]], expectedStaticShape: [null, 2, 6], expectedRuntimeShape: [1, 2, 6], worker: { api: 'native', backend: 'pytorch', device_id: 'cpu' } },
-      { name: 'nw-t3-09-stack-keras-pytorch', displayName: 'Stack', definitionId: 'merge.stack', kerasEnabled: true, inputShapes: [[4], [4]], expectedStaticShape: [2, null, 4], expectedRuntimeShape: [2, 1, 4], worker: { api: 'keras', backend: 'pytorch', device_id: 'cpu' } },
-      { name: 'nw-t3-09-stack-native-pytorch', displayName: 'Stack', definitionId: 'merge.stack', kerasEnabled: false, inputShapes: [[4], [4]], expectedStaticShape: [2, null, 4], expectedRuntimeShape: [2, 1, 4], worker: { api: 'native', backend: 'pytorch', device_id: 'cpu' } },
       { name: 'nw-t3-09-split-keras-pytorch', displayName: 'Split', definitionId: 'merge.split', kerasEnabled: true, inputShapes: [[6]], expectedStaticShape: [null, 2], expectedRuntimeShape: [1, 2], outputPortId: 'output_0', inputTargetLabel: 'Input', parameterOverrides: { sections: 3 }, worker: { api: 'keras', backend: 'pytorch', device_id: 'cpu' } },
       { name: 'nw-t3-09-split-native-pytorch', displayName: 'Split', definitionId: 'merge.split', kerasEnabled: false, inputShapes: [[6]], expectedStaticShape: [null, 2], expectedRuntimeShape: [1, 2], outputPortId: 'output_0', inputTargetLabel: 'Input', parameterOverrides: { sections: 3 }, worker: { api: 'native', backend: 'pytorch', device_id: 'cpu' } },
-      { name: 'nw-t3-09-dot-keras-pytorch', displayName: 'Dot Product', definitionId: 'merge.dot', kerasEnabled: true, inputShapes: [[2, 3], [3, 4]], expectedStaticShape: [null, 2, 4], expectedRuntimeShape: [1, 2, 4], worker: { api: 'keras', backend: 'pytorch', device_id: 'cpu' } },
-      { name: 'nw-t3-09-matmul-keras-pytorch', displayName: 'Matrix Multiplication', definitionId: 'merge.matmul', kerasEnabled: true, inputShapes: [[2, 3], [3, 4]], expectedStaticShape: [null, 2, 4], expectedRuntimeShape: [1, 2, 4], worker: { api: 'keras', backend: 'pytorch', device_id: 'cpu' } },
-      { name: 'nw-t3-09-matmul-native-pytorch', displayName: 'Matrix Multiplication', definitionId: 'merge.matmul', kerasEnabled: false, inputShapes: [[2, 3], [3, 4]], expectedStaticShape: [null, 2, 4], expectedRuntimeShape: [1, 2, 4], worker: { api: 'native', backend: 'pytorch', device_id: 'cpu' } },
       { name: 'nw-t3-09-residual-keras-pytorch', displayName: 'Residual Connection', definitionId: 'merge.residual', kerasEnabled: true, inputShapes: [[4], [4]], expectedStaticShape: [null, 4], expectedRuntimeShape: [1, 4], worker: { api: 'keras', backend: 'pytorch', device_id: 'cpu' } },
       { name: 'nw-t3-09-residual-native-pytorch', displayName: 'Residual Connection', definitionId: 'merge.residual', kerasEnabled: false, inputShapes: [[4], [4]], expectedStaticShape: [null, 4], expectedRuntimeShape: [1, 4], worker: { api: 'native', backend: 'pytorch', device_id: 'cpu' } },
-      { name: 'nw-t3-09-skip-keras-pytorch', displayName: 'Skip Connection', definitionId: 'merge.skip', kerasEnabled: true, inputShapes: [[4], [4]], expectedStaticShape: [null, 4], expectedRuntimeShape: [1, 4], worker: { api: 'keras', backend: 'pytorch', device_id: 'cpu' } },
-      { name: 'nw-t3-09-skip-native-pytorch', displayName: 'Skip Connection', definitionId: 'merge.skip', kerasEnabled: false, inputShapes: [[4], [4]], expectedStaticShape: [null, 4], expectedRuntimeShape: [1, 4], worker: { api: 'native', backend: 'pytorch', device_id: 'cpu' } },
     ]
 
     test.describe('NW-T3-09 structural merge catalog slice', () => {
@@ -3062,29 +3028,14 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo, type Lo
           }>
         }
         const merge = catalog.nodes.filter((item) => item.category === 'merge').sort((left, right) => left.id.localeCompare(right.id))
-        const expectedIds = [
-          'merge.add', 'merge.average', 'merge.concatenate', 'merge.divide', 'merge.dot', 'merge.matmul',
-          'merge.maximum', 'merge.minimum', 'merge.multiply', 'merge.residual', 'merge.skip', 'merge.split',
-          'merge.stack', 'merge.subtract',
-        ]
-        expect(merge.map((item) => item.id)).toEqual(expectedIds)
-        const expectedContracts: Record<string, { family: string; shape_behavior: string; arity: number; variadic: boolean }> = {
-          'merge.concatenate': { family: 'tensor', shape_behavior: 'concatenate', arity: 1, variadic: true },
-          'merge.dot': { family: 'binary', shape_behavior: 'matmul', arity: 2, variadic: false },
-          'merge.matmul': { family: 'binary', shape_behavior: 'matmul', arity: 2, variadic: false },
-          'merge.stack': { family: 'tensor', shape_behavior: 'stack', arity: 1, variadic: true },
-        }
-        for (const [id, contract] of Object.entries(expectedContracts)) {
-          expect(merge.find((item) => item.id === id)?.operation).toMatchObject(contract)
-        }
-        for (const id of ['merge.residual', 'merge.skip', 'merge.split']) {
+        expect(merge.map((item) => item.id)).toEqual(['merge.average', 'merge.residual', 'merge.split'])
+        for (const id of ['merge.residual', 'merge.split']) {
           const item = merge.find((entry) => entry.id === id)!
           expect(item.operation).toBeNull()
           expect(item.implementations.keras?.supported).toBe(true)
           expect(item.implementations.pytorch?.supported).toBe(true)
         }
         expect(merge.find((item) => item.id === 'merge.residual')?.implementations).toMatchObject({ keras: { adapter: 'keras_merge' }, pytorch: { adapter: 'add' } })
-        expect(merge.find((item) => item.id === 'merge.skip')?.implementations).toMatchObject({ keras: { adapter: 'keras_merge' }, pytorch: { adapter: 'add' } })
         expect(merge.find((item) => item.id === 'merge.split')?.implementations).toMatchObject({ keras: { adapter: 'split' }, pytorch: { adapter: 'split' } })
         for (const item of merge) {
           expect(item.implementations.keras?.supported).toBe(true)
@@ -3093,7 +3044,7 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo, type Lo
 
         await page.goto('/builder')
         await expect(page.getByRole('heading', { name: 'Node catalog' })).toBeVisible()
-        await page.getByRole('button', { name: /Merge 14 nodes/ }).click()
+        await page.getByRole('button', { name: /Merge 3 nodes/ }).click()
         for (const item of merge) {
           await expect(page.getByRole('button', { name: new RegExp(`${item.display_name} ${item.id} ·`) })).toBeEnabled()
         }
@@ -3104,7 +3055,7 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo, type Lo
           catalog_count: catalog.nodes.length,
           catalog_fingerprint_sha256: createHash('sha256').update(JSON.stringify(catalog)).digest('hex'),
           merge,
-          structural_ids: Object.keys(expectedContracts).concat(['merge.residual', 'merge.skip', 'merge.split']),
+          structural_ids: ['merge.residual', 'merge.split'],
         }, null, 2))
       })
 
@@ -3141,8 +3092,8 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo, type Lo
         const cases = [
           {
             name: 'nw-t3-09-invalid-matmul',
-            definitionId: 'merge.matmul',
-            graph: invalidGraph('merge.matmul', [[2, 3], [5, 4]]),
+            definitionId: 'math.matmul',
+            graph: invalidGraph('math.matmul', [[2, 3], [5, 4]]),
             message: /inner|compatible|matmul|shape/i,
           },
           {
@@ -3236,7 +3187,7 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo, type Lo
       validation_status: string
       graph: { nodes: GraphNode[]; edges: unknown[] }
     }
-    type TransformerKind = 'single' | 'decoder' | 'residual' | 'mask'
+    type TransformerKind = 'single' | 'decoder' | 'mask'
     type TransformerCase = {
       name: string
       catalogNode: string
@@ -3296,21 +3247,15 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo, type Lo
             node('context-input', 'input.sequence', 'Context Sequence', { x: 48, y: 360 }, { shape: [3, 8], dtype: 'float32' }),
             node('custom-output', 'output.custom', 'Custom Output', { x: 1120, y: 240 }, {}),
           ]
-        : kind === 'residual'
+        : kind === 'mask'
           ? [
-              node('left-input', 'input.sequence', 'Left Sequence', { x: 48, y: 120 }, { shape: [5, 8], dtype: 'float32' }),
-              node('right-input', 'input.sequence', 'Right Sequence', { x: 48, y: 360 }, { shape: [5, 8], dtype: 'float32' }),
+              node('mask-input', 'input.mask', 'Mask Input', { x: 48, y: 240 }, { shape: [5, 5], dtype: 'bool' }),
               node('custom-output', 'output.custom', 'Custom Output', { x: 1120, y: 240 }, {}),
             ]
-          : kind === 'mask'
-            ? [
-                node('mask-input', 'input.mask', 'Mask Input', { x: 48, y: 240 }, { shape: [5, 5], dtype: 'bool' }),
-                node('custom-output', 'output.custom', 'Custom Output', { x: 1120, y: 240 }, {}),
-              ]
-            : [
-                node('sequence-input', 'input.sequence', 'Input Sequence', { x: 48, y: 240 }, { shape: [5, 8], dtype: 'float32' }),
-                node('custom-output', 'output.custom', 'Custom Output', { x: 1120, y: 240 }, {}),
-              ]
+          : [
+              node('sequence-input', 'input.sequence', 'Input Sequence', { x: 48, y: 240 }, { shape: [5, 8], dtype: 'float32' }),
+              node('custom-output', 'output.custom', 'Custom Output', { x: 1120, y: 240 }, {}),
+            ]
       return graphShell(nodes)
     }
 
@@ -3470,9 +3415,6 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo, type Lo
       if (candidate.kind === 'decoder') {
         await connectByPorts(page, 'Query Sequence', candidate.catalogNode, 'Query', 1)
         await connectByPorts(page, 'Context Sequence', candidate.catalogNode, 'Context', 2)
-      } else if (candidate.kind === 'residual') {
-        await connectByPorts(page, 'Left Sequence', candidate.catalogNode, 'Inputs', 1)
-        await connectByPorts(page, 'Right Sequence', candidate.catalogNode, 'Inputs', 2)
       } else if (candidate.kind === 'mask') {
         await connectByPorts(page, 'Mask Input', candidate.catalogNode, 'Input', 1)
       } else {
@@ -3649,20 +3591,6 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo, type Lo
         worker: { api: 'keras', backend: 'pytorch', device_id: 'cpu' },
       },
       {
-        name: 'nw-t3-07-residual-keras-pytorch',
-        catalogNode: 'Residual Connection',
-        definitionId: 'transformer.residual',
-        kind: 'residual',
-        parameters: {},
-        staticOutputShape: [null, 5, 8],
-        runtimeOutputShape: [1, 5, 8],
-        parameterCount: 0,
-        nodeCount: 4,
-        edgeCount: 3,
-        kerasEnabled: true,
-        worker: { api: 'keras', backend: 'pytorch', device_id: 'cpu' },
-      },
-      {
         name: 'nw-t3-07-attention-mask-keras-pytorch',
         catalogNode: 'Attention Mask',
         definitionId: 'transformer.attention_mask',
@@ -3717,7 +3645,6 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo, type Lo
           'transformer.encoder_block',
           'transformer.feed_forward',
           'transformer.positional_encoding',
-          'transformer.residual',
           'transformer.stack',
         ])
         for (const item of transformer) {
@@ -3729,8 +3656,8 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo, type Lo
 
         await page.goto('/builder')
         await expect(page.getByRole('heading', { name: 'Node catalog' })).toBeVisible()
-        await page.getByRole('button', { name: /Transformer 10 nodes/ }).click()
-        for (const candidate of transformerCases.slice(0, 7)) {
+        await page.getByRole('button', { name: /Transformer 9 nodes/ }).click()
+        for (const candidate of transformerCases.slice(0, 6)) {
           await expect(page.getByRole('button', {
             name: new RegExp(candidate.catalogNode + ' ' + candidate.definitionId + ' · operation'),
           })).toBeEnabled()

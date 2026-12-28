@@ -267,6 +267,21 @@ def test_project_revision_workflow_invalidates_generated_source_and_rejects_stal
 
 
 ###############################################################################
+def test_project_list_survives_a_draft_with_unusable_node_settings(client: httpx2.Client) -> None:
+    payload = cast(dict[str, Any], project_payload())
+    payload["graph"]["nodes"][1] |= {"definition_id": "merge.split", "parameters": {"sections": 0}}
+    created = client.post("/api/projects", json=payload)
+    assert created.status_code == 201, created.text
+    assert created.json()["validation_status"] == "invalid"
+
+    listed = client.get("/api/projects")
+
+    assert listed.status_code == 200, listed.text
+    summary = next(p for p in listed.json()["projects"] if p["id"] == created.json()["id"])
+    assert summary["node_count"] == 3
+
+
+###############################################################################
 def test_saving_identical_content_keeps_the_revision_and_generated_source(
     client: httpx2.Client,
 ) -> None:
@@ -965,7 +980,7 @@ def _native_jax_multi_input_graph() -> ModelGraph:
         nodes=[
             _node("left", "input.tabular", {"shape": [4], "dtype": "float32"}),
             _node("right", "input.tabular", {"shape": [4], "dtype": "float32"}),
-            _node("concat", "merge.concatenate", {"axis": -1}),
+            _node("concat", "math.concatenate", {"axis": -1}),
             _node("dense", "layer.dense", {"units": 3, "activation": "softmax"}),
             _node("output", "output.classification", {}),
         ],

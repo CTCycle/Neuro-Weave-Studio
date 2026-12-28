@@ -526,7 +526,7 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
         expect(catalogResponse.ok()).toBeTruthy()
         const catalog = await catalogResponse.json() as CatalogResponse
         const catalogFingerprint = computeCatalogFingerprint(catalog)
-        expect(catalog.nodes).toHaveLength(149)
+        expect(catalog.nodes).toHaveLength(134)
 
         const initialSettingsResponse = await request.get('/api/settings')
         expect(initialSettingsResponse.ok()).toBeTruthy()

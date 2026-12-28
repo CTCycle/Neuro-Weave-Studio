@@ -12,7 +12,6 @@ from common.catalogs.defaults import graph_with_default_parameters
 from common.catalogs.loader import NodeCatalog, get_node_catalog
 from common.catalogs.operation_emitter import (
     apply_runtime_operation,
-    evaluate_safe_index_expression,
 )
 from domain.graph import ModelGraph
 from domain.ports import materialized_outputs
@@ -308,7 +307,6 @@ def build_model(
                         "anchor": anchor,
                         "constant_source": ConstantSource,
                         "parameter_source": ParameterSource,
-                        "evaluate_safe_index_expression": evaluate_safe_index_expression,
                         "keras_ops": keras.ops,
                     },
                 )
@@ -770,10 +768,8 @@ def build_model(
                 **_base_layer_kwargs(params),
                 name=node.id,
             )(query, value)
-        elif definition in {"merge.add", "merge.residual", "merge.skip"}:
+        elif definition == "merge.residual":
             tensors[node_id] = layers.Add(name=node.id)(inputs)
-        elif definition == "merge.concatenate":
-            tensors[node_id] = layers.Concatenate(axis=params.get("axis", -1), name=node.id)(inputs)
         elif definition == "transformer.positional_encoding" and params.get("mode") == "learned":
             tensors[node_id] = LearnedPositionalEncoding(
                 **_base_layer_kwargs(params), name=node.id
@@ -905,8 +901,6 @@ def build_model(
                     )(ffn_residual)
                 )
             tensors[node_id] = current
-        elif definition == "transformer.residual":
-            tensors[node_id] = layers.Add(**_base_layer_kwargs(params), name=node.id)(inputs)
         elif (
             definition == "transformer.attention_mask" or manifest.semantic_role == "output_adapter"
         ):
