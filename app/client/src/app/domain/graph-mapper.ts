@@ -2,7 +2,7 @@
 // Licensed under the MIT License.
 
 import type { EditorEdge, EditorNode, EditorNodeData } from './editor.types'
-import type { GraphNodeInstance, ModelGraph, NodeManifest, OutputBinding, ProjectDocument } from './types'
+import type { GraphNodeInstance, ModelGraph, NodeManifest, OutputBinding } from './types'
 
 export interface GraphEditorSession {
   nodes: EditorNode[]
@@ -13,7 +13,7 @@ export interface GraphEditorSession {
   futureTrainingConfiguration: ModelGraph['future_training_configuration']
   selectedNodeId: string | null
   selectedEdgeId: string | null
-  copiedNodeIds: string[]
+  copiedNodes: EditorNode[]
   past: EditorHistorySnapshot[]
   future: EditorHistorySnapshot[]
 }
@@ -77,17 +77,10 @@ export function graphEditorSessionFromGraph(
     futureTrainingConfiguration: structuredClone(graph.future_training_configuration),
     selectedNodeId: null,
     selectedEdgeId: null,
-    copiedNodeIds: [],
+    copiedNodes: [],
     past: [],
     future: [],
   }
-}
-
-export function projectDocumentToSession(
-  project: ProjectDocument,
-  manifests: readonly NodeManifest[],
-): GraphEditorSession {
-  return graphEditorSessionFromGraph(project.graph, manifests)
 }
 
 export function sessionToGraph(session: GraphEditorSession): ModelGraph {
@@ -150,7 +143,7 @@ export function cloneEditorSession(session: GraphEditorSession): GraphEditorSess
     futureTrainingConfiguration: structuredClone(session.futureTrainingConfiguration),
     selectedNodeId: session.selectedNodeId,
     selectedEdgeId: session.selectedEdgeId,
-    copiedNodeIds: [...session.copiedNodeIds],
+    copiedNodes: session.copiedNodes.map(cloneEditorNode),
     past: cloneHistory(session.past),
     future: cloneHistory(session.future),
   }

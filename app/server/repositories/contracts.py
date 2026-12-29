@@ -28,13 +28,6 @@ class ProjectMetadata:
 
 
 ###############################################################################
-@dataclass(frozen=True, slots=True)
-class GraphSummary:
-    node_count: int
-    edge_count: int
-
-
-###############################################################################
 class RepositoryRevisionConflictError(RuntimeError):
     # -------------------------------------------------------------------------
     def __init__(self, expected_revision: int, current_revision: int) -> None:
@@ -98,9 +91,6 @@ class GraphRepositoryProtocol(Protocol):
 
     # -------------------------------------------------------------------------
     def replace(self, project_id: UUID, graph: ModelGraph) -> None: ...
-
-    # -------------------------------------------------------------------------
-    def summaries(self, project_ids: Sequence[UUID]) -> dict[UUID, GraphSummary]: ...
 
 
 ###############################################################################
