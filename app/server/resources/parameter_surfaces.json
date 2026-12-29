@@ -9525,6 +9525,78 @@
         "scope": "authoring"
       }
     ],
+    "attention.causal_self": [
+      {
+        "id": "num_heads",
+        "display_name": "Num Heads",
+        "type": "integer",
+        "default": 8,
+        "required": false,
+        "constraints": {
+          "min": 1
+        },
+        "options": [],
+        "description": "Configure Num Heads.",
+        "group": "Shape",
+        "nullable": false,
+        "ui": {
+          "control": "integer"
+        },
+        "value_schema": null,
+        "visible_when": {},
+        "enabled_when": {},
+        "required_when": {},
+        "framework_default": 8,
+        "editor_default": 8,
+        "scope": "authoring"
+      },
+      {
+        "id": "key_dim",
+        "display_name": "Key Dim",
+        "type": "integer",
+        "default": 64,
+        "required": false,
+        "constraints": {
+          "min": 1
+        },
+        "options": [],
+        "description": "Configure Key Dim.",
+        "group": "Shape",
+        "nullable": false,
+        "ui": {
+          "control": "integer"
+        },
+        "value_schema": null,
+        "visible_when": {},
+        "enabled_when": {},
+        "required_when": {},
+        "framework_default": 64,
+        "editor_default": 64,
+        "scope": "authoring"
+      },
+      {
+        "id": "use_bias",
+        "display_name": "Use bias",
+        "type": "boolean",
+        "default": true,
+        "required": false,
+        "constraints": {},
+        "options": [],
+        "description": "Configure the use bias used by this layer.",
+        "group": "Behavior",
+        "nullable": false,
+        "ui": {
+          "control": "boolean"
+        },
+        "value_schema": null,
+        "visible_when": {},
+        "enabled_when": {},
+        "required_when": {},
+        "framework_default": true,
+        "editor_default": true,
+        "scope": "authoring"
+      }
+    ],
     "attention.cross": [
       {
         "id": "num_heads",
