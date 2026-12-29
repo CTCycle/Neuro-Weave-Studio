@@ -316,6 +316,10 @@ test('explains invalid architectures on the affected node and accepts the repair
 
     await connect(page, 'loop', 'sum', 'Inputs')
     await expect(page.locator('.connection-feedback').first()).toContainText('cycle')
+    // A finished check of the unchanged graph must not erase the reason the connection was refused.
+    await page.getByRole('button', { name: 'Validate', exact: true }).click()
+    await expect(page.locator('.builder-notice')).toContainText('Model graph is valid.')
+    await expect(page.locator('.connection-feedback').first()).toContainText('cycle')
     await expect(connections(page)).toHaveCount(project.graph.edges.length + 1)
     await page.keyboard.press('Escape')
     await save(page)

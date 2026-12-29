@@ -56,13 +56,7 @@ export class GraphCanvasComponent implements OnChanges {
   @Input() busy = false
   @Input() executionBackend: ExecutionBackend = 'pytorch'
   @Input() kerasEnabled = true
-  private currentValidation: ValidationResult | null = null
-  @Input()
-  set validation(value: ValidationResult | null) {
-    if (this.currentValidation !== value) this.setConnectionFeedback(null)
-    this.currentValidation = value
-  }
-  get validation(): ValidationResult | null { return this.currentValidation }
+  @Input() validation: ValidationResult | null = null
   @Input() fullCanvas = false
   @Input() inspectionProjectId: string | null = null
   @Input() inspectionRevision: number | null = null
