@@ -7,7 +7,7 @@ import { type GraphEditorSession } from '../../../domain/graph-mapper'
 import { BuilderTabsStore, shouldReuseProjectTab } from './builder-tabs.store'
 import { type EditorEdge, type EditorNode } from '../../../domain/editor.types'
 import { GraphEditorStore, wouldCreateCycle } from './graph-editor.store'
-import { connectionCandidates, isGraphConnectionValid, validateGraphConnection } from '../graph/graph-validation'
+import { connectionTargets, isGraphConnectionValid, validateGraphConnection } from '../graph/graph-validation'
 
 describe('builder-draft-snapshot behavior', () => {
 
@@ -624,9 +624,38 @@ describe('neutral graph editor store', () => {
     const listToTensor = { source: 'source-list', sourceHandle: 'output', target: 'target-tensor', targetHandle: 'input' }
 
     expect(validateGraphConnection([sourceList, targetList], [], listToList)).toMatchObject({ valid: true })
-    expect(connectionCandidates([sourceList, targetList], [], 'source-list', 'output')).toContainEqual(listToList)
+    expect(connectionTargets([sourceList, targetList], [], 'pytorch', true).get('source-list|output')).toContainEqual(listToList)
     expect(validateGraphConnection([sourceTensor, targetList], [], tensorToList)).toMatchObject({ valid: true })
     expect(validateGraphConnection([sourceList, targetTensor], [], listToTensor)).toMatchObject({ valid: false, reason: 'incompatible_kind' })
+  })
+
+  it('offers exactly the targets that pair validation accepts, keeping cycles for the server to explain', () => {
+    const tensorOutput = { ...manifest.outputs[0], kind: 'tensor' as const }
+    const input = { id: 'input', display_name: 'Input', kind: 'tensor' as const, required: true, accepts_multiple: false, description: '' }
+    const build = (id: string, change: Partial<NodeManifest>, parameters = {}): EditorNode => ({ ...node(id), data: { ...node(id).data, manifest: { ...manifest, id, inputs: [input], outputs: [tensorOutput], ...change }, parameters } })
+    const nodes = [
+      build('source', { inputs: [] }),
+      build('middle', {}),
+      build('end', {}),
+      build('merge', { inputs: [{ ...input, id: 'inputs', kind: 'tensor_list', element_kind: 'tensor', accepts_multiple: true }] }),
+      build('switch', { inputs: [{ ...input, enabled_when: { mode: 'on' } }], outputs: [{ ...tensorOutput, enabled_when: { mode: 'on' } }] }, { mode: 'off' }),
+    ]
+    const edges: EditorEdge[] = [
+      { id: 'a', source: 'source', target: 'middle', sourceHandle: 'output', targetHandle: 'input' },
+      { id: 'b', source: 'middle', target: 'merge', sourceHandle: 'output', targetHandle: 'inputs' },
+    ]
+    const expected = Object.fromEntries(nodes.filter(({ id }) => id !== 'switch').map((source) => [`${source.id}|output`, nodes.flatMap((target) => target.data.manifest.inputs
+      .map((port) => ({ source: source.id, sourceHandle: 'output', target: target.id, targetHandle: port.id }))
+      .filter((connection) => {
+        const result = validateGraphConnection(nodes, edges, connection, 'pytorch', true)
+        return result.valid || result.reason === 'cycle'
+      }))]))
+
+    const targets = Object.fromEntries(connectionTargets(nodes, edges, 'pytorch', true))
+
+    expect(targets).toEqual(expected)
+    expect(targets['source|output'].map(({ target }) => target)).toEqual(['end', 'merge'])
+    expect(targets['merge|output'].map(({ target }) => target)).toEqual(['end', 'merge'])
   })
 
   it('accepts materialized split ports and prunes removed connections and bindings', () => {

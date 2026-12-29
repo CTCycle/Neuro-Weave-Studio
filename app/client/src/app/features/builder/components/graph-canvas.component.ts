@@ -11,7 +11,7 @@ import { ApiService } from '../../../core/api/api.service'
 import { conditionMatches, type ExecutionBackend, type ValidationDiagnostic, type ValidationResult } from '../../../domain/types'
 import { GraphEditorStore } from '../state/graph-editor.store'
 import { TensorInspectionCoordinator } from '../../tensor-inspection/tensor-inspection.coordinator'
-import { connectionCandidates } from '../graph/graph-validation'
+import { connectionTargets } from '../graph/graph-validation'
 import { GRAPH_NODE_SIZE, connectorId, flowPositionFromDrop, graphFitPadding, normalizeConnection, portOffset } from '../graph/foblex-graph.adapter'
 
 const NO_CONNECTION_TARGET_ID = '__neuro_weave_no_compatible_target__'
@@ -108,38 +108,25 @@ export class GraphCanvasComponent implements OnChanges {
       this.store.graphRevision()
       this.setConnectionFeedback(null)
       if (!this.store.nodes().length) this.graphFitted = false
-      void this.refreshConnectionTargets()
+      this.refreshConnectionTargets()
     })
   }
 
   ngOnChanges(changes: SimpleChanges): void {
     if (changes['executionBackend'] || changes['kerasEnabled'] || changes['readOnly']) {
       this.store.setExecutionProfile(this.executionBackend, this.kerasEnabled)
-      void this.refreshConnectionTargets()
+      this.refreshConnectionTargets()
     }
   }
 
   private refreshConnectionTargets(): void {
-    const nodes = this.store.nodes()
-    const edges = this.store.edges()
-    const targets = new Map<string, string[]>()
-
-    for (const node of nodes) {
-      for (const port of this.outputPorts(node)) {
-        const sourceKey = `${node.id}|${port.id}`
-        const targetIds = connectionCandidates(
-          nodes,
-          edges,
-          node.id,
-          port.id,
-          this.executionBackend,
-          this.kerasEnabled,
-        ).map((connection) => connectorId(connection.target, 'input', connection.targetHandle))
-        targets.set(sourceKey, targetIds.length ? targetIds : this.noConnectionTargets)
-      }
-    }
-
-    this.connectionTargetMap.set(targets)
+    const targets = connectionTargets(this.store.nodes(), this.store.edges(), this.executionBackend, this.kerasEnabled)
+    this.connectionTargetMap.set(new Map([...targets].map(([source, connections]) => [
+      source,
+      connections.length
+        ? connections.map((connection) => connectorId(connection.target, 'input', connection.targetHandle))
+        : this.noConnectionTargets,
+    ])))
   }
 
   private setConnectionFeedback(message: string | null): void {

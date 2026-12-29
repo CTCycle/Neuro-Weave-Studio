@@ -3,7 +3,7 @@
 
 import type { EditorEdge, EditorNode } from '../../../domain/editor.types'
 import { materializedInputs, materializedOutputs } from '../../../domain/ports'
-import { conditionMatches, resolveImplementationCompatibility, type ExecutionBackend } from '../../../domain/types'
+import { conditionMatches, resolveImplementationCompatibility, type ExecutionBackend, type PortDefinition } from '../../../domain/types'
 
 export interface GraphConnection {
   source: string
@@ -39,6 +39,11 @@ const rejectionMessages: Record<GraphConnectionRejection, string> = {
   cycle: 'Connection blocked: this edge would create a cycle.',
 }
 
+function portKindsMatch(source: PortDefinition, target: PortDefinition): boolean {
+  const expectedKind = target.kind === 'tensor_list' ? target.element_kind ?? 'tensor' : target.kind
+  return source.kind === expectedKind || (source.kind === 'tensor_list' && target.kind === 'tensor_list')
+}
+
 function rejected(reason: GraphConnectionRejection): GraphConnectionValidation {
   return { valid: false, reason, message: rejectionMessages[reason] }
 }
@@ -67,10 +72,7 @@ export function validateGraphConnection(
   if (!sourcePort || !targetPort) return rejected('missing_port')
   if (!conditionMatches(sourcePort.enabled_when, sourceNode.data.parameters)
     || !conditionMatches(targetPort.enabled_when, targetNode.data.parameters)) return rejected('disabled_port')
-  const expectedKind = targetPort.kind === 'tensor_list' ? targetPort.element_kind ?? 'tensor' : targetPort.kind
-  const kindMatches = sourcePort.kind === expectedKind
-    || (sourcePort.kind === 'tensor_list' && targetPort.kind === 'tensor_list')
-  if (!kindMatches) return rejected('incompatible_kind')
+  if (!portKindsMatch(sourcePort, targetPort)) return rejected('incompatible_kind')
   if (executionBackend !== undefined && kerasEnabled !== undefined
     && (!resolveImplementationCompatibility(sourceNode.data.manifest, executionBackend, kerasEnabled).available
       || !resolveImplementationCompatibility(targetNode.data.manifest, executionBackend, kerasEnabled).available)) return rejected('unsupported_profile')
@@ -95,40 +97,41 @@ export function isGraphConnectionValid(
 }
 
 /**
- * Returns cheap semantic candidates for Foblex connection snapping. The server
- * remains authoritative for inferred shape and final connection validation.
- * Cycle-compatible targets remain visible so a drop can reach the authoritative
- * server check and return its cycle diagnostic to the user.
+ * Returns the cheap semantic targets of every output port, keyed by `node|port`,
+ * for Foblex connection snapping. The server remains authoritative for inferred
+ * shape and final connection validation. Targets that would close a cycle stay
+ * included so a drop can reach the server and return its cycle diagnostic.
+ *
+ * All ports are resolved in one pass because this runs after every graph edit.
  */
-export function connectionCandidates(
+export function connectionTargets(
   nodes: readonly EditorNode[],
   edges: readonly EditorEdge[],
-  source: string,
-  sourceHandle: string,
-  executionBackend?: ExecutionBackend,
-  kerasEnabled?: boolean,
-): GraphConnection[] {
-  const candidates: GraphConnection[] = []
-  for (const node of nodes) {
-    let inputs: ReturnType<typeof materializedInputs>
-    try {
-      inputs = materializedInputs(node.data.manifest, node.data.parameters)
-    } catch {
-      inputs = []
-    }
-    for (const port of inputs) {
-      const connection = { source, sourceHandle, target: node.id, targetHandle: port.id }
-      const result = validateGraphConnection(
-        nodes,
-        edges,
-        connection,
-        executionBackend,
-        kerasEnabled,
-      )
-      if (result.valid || result.reason === 'cycle') candidates.push(connection)
-    }
+  executionBackend: ExecutionBackend,
+  kerasEnabled: boolean,
+): Map<string, GraphConnection[]> {
+  const available = nodes.filter((node) => resolveImplementationCompatibility(node.data.manifest, executionBackend, kerasEnabled).available)
+  const connectedInputs = new Set(edges.map((edge) => `${edge.target}|${edge.targetHandle ?? 'input'}`))
+  const connections = new Set(edges.map((edge) => `${edge.source}|${edge.sourceHandle ?? 'output'}|${edge.target}|${edge.targetHandle ?? 'input'}`))
+  const inputs = available.flatMap((node) => enabledPorts(node, materializedInputs)
+    .filter((port) => port.accepts_multiple || !connectedInputs.has(`${node.id}|${port.id}`))
+    .map((port) => ({ node, port })))
+
+  return new Map(available.flatMap((source) => enabledPorts(source, materializedOutputs).map((output) => {
+    const key = `${source.id}|${output.id}`
+    return [key, inputs
+      .filter(({ node, port }) => portKindsMatch(output, port) && !connections.has(`${key}|${node.id}|${port.id}`))
+      .map(({ node, port }) => ({ source: source.id, sourceHandle: output.id, target: node.id, targetHandle: port.id }))] as const
+  })))
+}
+
+function enabledPorts(node: EditorNode, materialize: typeof materializedInputs): PortDefinition[] {
+  try {
+    return materialize(node.data.manifest, node.data.parameters)
+      .filter((port) => conditionMatches(port.enabled_when, node.data.parameters))
+  } catch {
+    return []
   }
-  return candidates
 }
 
 export function wouldCreateCycle(
