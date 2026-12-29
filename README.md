@@ -49,7 +49,7 @@ See [installation and backend setup](assets/docs/runtime/installation.md) for pr
 
 ## Model Builder
 
-1. Choose **New model** and add nodes from the catalog (134 built-in definitions).
+1. Choose **New model** and add nodes from the catalog (137 built-in definitions).
 2. Connect ports, set input shapes, and configure node parameters in the inspector.
 3. Validate, then save the model to persist its graph and revision.
 

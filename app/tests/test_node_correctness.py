@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib
 from collections.abc import Callable
 from math import erf, prod
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -17,8 +18,10 @@ import pytest
 from test_native_backend_parity import edge, native_parity_backends, node, require_backend
 
 from common.catalogs.loader import get_node_catalog
+from compilation.compiler import compile_to_ir
 from domain.enums import ExecutionBackend
 from domain.graph import ModelGraph
+from exporters.keras_exporter import KerasSourceExporter
 from models.native_runtime import build_native_model, forward_native
 from services.validation_service import ValidationService
 from validation.graph_utils import ordered_incoming_edges
@@ -27,6 +30,7 @@ FILL = 0.1
 Case = tuple[str, dict[str, Any], list[list[int]]]
 # Input dtypes of nodes that do not take float32 on every port.
 INPUT_DTYPES = {
+    "attention.causal_self": ["float32", "bool"],
     "layer.embedding": ["int64"],
     "math.take_along_axis": ["float32", "int32"],
     "math.where": ["bool", "float32", "float32"],
@@ -44,7 +48,7 @@ def _graph(definition_id: str, parameters: dict[str, Any], shapes: list[list[int
     dtypes = INPUT_DTYPES.get(definition_id, ["float32"] * len(shapes))
     inputs = [
         node(f"input_{index}", "input.tensor", {"shape": shape, "dtype": dtype})
-        for index, (shape, dtype) in enumerate(zip(shapes, dtypes, strict=True))
+        for index, (shape, dtype) in enumerate(zip(shapes, dtypes, strict=False))
     ]
     return ModelGraph(
         nodes=[*inputs, node("operation", definition_id, parameters)],
@@ -58,6 +62,13 @@ def _graph(definition_id: str, parameters: dict[str, Any], shapes: list[list[int
 ###############################################################################
 def _inputs(definition_id: str, shapes: list[list[int]]) -> list[np.ndarray]:
     generator = np.random.default_rng(7)
+    if definition_id == "attention.causal_self":
+        query, *masks = (generator.normal(size=(2, *shape)) for shape in shapes)
+        masks = [mask > 0 for mask in masks]
+        for mask in masks:
+            # One sequence starts with padding, the other holds nothing else.
+            mask[0, 0], mask[1] = False, False
+        return [query.astype("float32"), *masks]
     if definition_id == "layer.embedding":
         return [generator.integers(0, 10, (2, *shape)) for shape in shapes]
     if definition_id == "math.take_along_axis":
@@ -306,6 +317,8 @@ CASES.extend(
         ("attention.multi_head", {"num_heads": 2, "key_dim": 3}, [[5, 8], [3, 8]]),
         ("attention.cross", {"num_heads": 2, "key_dim": 3}, [[5, 8], [3, 6]]),
         ("attention.self", {"num_heads": 2, "key_dim": 3, "value_dim": 5}, [[5, 8]]),
+        ("attention.causal_self", {"num_heads": 2, "key_dim": 3}, [[5, 8]]),
+        ("attention.causal_self", {"num_heads": 2, "key_dim": 3, "use_bias": False}, [[5, 8], [5]]),
     ]
 )
 for cell in ("simple_rnn", "gru", "lstm"):
@@ -531,6 +544,105 @@ def test_native_node_matches_keras_with_distinct_weights(
     _assert_native_matches(backend, case, expected, inputs, native_weights)
 
 
+CAUSAL = {"num_heads": 2, "key_dim": 3, "use_bias": False}
+
+
+###############################################################################
+def _causal_reference(query: np.ndarray, keep: np.ndarray, weights: list[np.ndarray]) -> np.ndarray:
+    """Causal attention written out one position at a time."""
+
+    query_kernel, key_kernel, value_kernel, output_kernel = weights
+    queries = np.einsum("btc,chd->bthd", query, query_kernel)
+    keys = np.einsum("btc,chd->bthd", query, key_kernel)
+    values = np.einsum("btc,chd->bthd", query, value_kernel)
+    output = np.zeros_like(query)
+    for batch, position in np.ndindex(query.shape[:2]):
+        seen = [item for item in range(position + 1) if keep[batch, item] or item == position]
+        scores = np.einsum("hd,shd->hs", queries[batch, position], keys[batch, seen])
+        shares = _softmax(scores / np.sqrt(queries.shape[-1]))
+        attended = np.einsum("hs,shd->hd", shares, values[batch, seen])
+        output[batch, position] = np.einsum("hd,hdc->c", attended, output_kernel)
+    return output
+
+
+###############################################################################
+def _causal_weights() -> list[np.ndarray]:
+    generator = np.random.default_rng(11)
+    shapes = [(8, 2, 3)] * 3 + [(2, 3, 8)]
+    return [generator.normal(size=shape).astype("float32") for shape in shapes]
+
+
+###############################################################################
+def test_keras_causal_attention_matches_reference() -> None:
+    weights = _causal_weights()
+    query, keep = _inputs("attention.causal_self", [[5, 8], [5]])
+
+    actual, _ = _keras_output("attention.causal_self", CAUSAL, [query, keep], weights)
+    unmasked, _ = _keras_output("attention.causal_self", CAUSAL, [query], weights)
+
+    expected = _causal_reference(query, keep, weights)
+    np.testing.assert_allclose(actual, expected, rtol=1e-3, atol=1e-4)
+    expected = _causal_reference(query, np.ones_like(keep), weights)
+    np.testing.assert_allclose(unmasked, expected, rtol=1e-3, atol=1e-4)
+
+
+###############################################################################
+@pytest.mark.parametrize("backend", native_parity_backends())
+def test_native_causal_attention_matches_reference(backend: ExecutionBackend) -> None:
+    require_backend(backend)
+    shapes = [[5, 8], [5]]
+    weights = _causal_weights()
+    query, keep = _inputs("attention.causal_self", shapes)
+
+    def native_weights(handle: Any) -> dict[str, np.ndarray]:
+        matrices = {
+            "query": weights[0].reshape(8, 6),
+            "key": weights[1].reshape(8, 6),
+            "value": weights[2].reshape(8, 6),
+            "output": weights[3].reshape(6, 8),
+        }
+        values: dict[str, np.ndarray] = {}
+        for name in _native_variables(handle):
+            matrix = next(value for key, value in matrices.items() if f"_{key}" in name)
+            values[name] = matrix.T if backend is ExecutionBackend.PYTORCH else matrix
+        return values
+
+    expected = _causal_reference(query, keep, weights)
+    case = ("attention.causal_self", CAUSAL, shapes)
+    _assert_native_matches(backend, case, expected, [query, keep], native_weights)
+
+
+###############################################################################
+def test_exported_keras_causal_attention_survives_save_and_reload(tmp_path: Path) -> None:
+    keras: Any = pytest.importorskip("keras")
+    catalog = get_node_catalog()
+    graph = _graph("attention.causal_self", CAUSAL, [[5, 8], [5]])
+    summaries = ValidationService(catalog).validate(graph, ExecutionBackend.JAX, True)
+    ir = compile_to_ir(
+        graph,
+        ExecutionBackend.JAX,
+        True,
+        catalog,
+        shape_summaries=summaries.shape_summaries,
+    )
+    namespace: dict[str, Any] = {"__name__": "generated"}
+    exec(KerasSourceExporter().generate(graph, ir, catalog), namespace)
+    model = namespace["build_model"]()
+    weights = _causal_weights()
+    model.set_weights(weights)
+    model.save(tmp_path / "model.keras")
+    restored: Any = keras.models.load_model(tmp_path / "model.keras")
+    query, keep = _inputs("attention.causal_self", [[5, 8], [5]])
+
+    tensors = [keras.ops.convert_to_tensor(value) for value in (query, keep)]
+    result = restored(tensors, training=False)
+
+    output = _to_numpy(result[0] if isinstance(result, (list, tuple)) else result)
+    np.testing.assert_allclose(
+        output, _causal_reference(query, keep, weights), rtol=1e-3, atol=1e-4
+    )
+
+
 ###############################################################################
 @pytest.mark.parametrize("backend", native_parity_backends())
 def test_native_batch_norm_uses_moving_statistics(backend: ExecutionBackend) -> None:
@@ -652,6 +764,29 @@ def test_select_rejects_mismatched_inputs(
     dtypes: list[str], shapes: list[list[int]], message: str
 ) -> None:
     graph = _graph("math.where", {}, shapes)
+    for item, dtype in zip(graph.nodes, dtypes, strict=False):
+        item.parameters["dtype"] = dtype
+
+    result = ValidationService(get_node_catalog()).validate(graph, ExecutionBackend.JAX, True)
+
+    assert not result.valid
+    assert any(message in item.message for item in result.diagnostics)
+
+
+###############################################################################
+@pytest.mark.parametrize(
+    ("dtypes", "mask_shape", "message"),
+    [
+        (["int32", "bool"], [5], "floating-point query"),
+        (["float32", "float32"], [5], "must be boolean"),
+        (["float32", "bool"], [5, 5], "rank 2"),
+        (["float32", "bool"], [4], "must match the query"),
+    ],
+)
+def test_causal_attention_rejects_mismatched_inputs(
+    dtypes: list[str], mask_shape: list[int], message: str
+) -> None:
+    graph = _graph("attention.causal_self", {}, [[5, 8], mask_shape])
     for item, dtype in zip(graph.nodes, dtypes, strict=False):
         item.parameters["dtype"] = dtype
 

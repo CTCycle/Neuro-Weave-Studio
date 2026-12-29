@@ -83,6 +83,24 @@ class LearnedPositionalEncoding(keras_layers.Layer):
 
 
 ###############################################################################
+@keras_api.saving.register_keras_serializable(package="NeuroWeave")
+class CausalAttentionMask(keras_layers.Layer):
+    """Let each position attend to itself and to earlier positions that are kept."""
+
+    # -------------------------------------------------------------------------
+    def call(self, inputs: Any, keep: Any = None) -> Any:
+        positions: Any = keras_api.ops.arange(keras_api.ops.shape(inputs)[1])
+        rows: Any = positions[None, :, None]
+        columns: Any = positions[None, None, :]
+        allowed: Any = rows >= columns
+        if keep is None:
+            return allowed
+        # A row with nothing to attend to would turn the softmax into NaN.
+        visible: Any = keras_api.ops.logical_or(keep[:, None, :], rows == columns)
+        return keras_api.ops.logical_and(allowed, visible)
+
+
+###############################################################################
 def _static_dimension(shape: Any, axis: int) -> Any:
     """Read one optional static dimension from a backend tensor shape."""
     if shape is None or len(shape) <= axis:

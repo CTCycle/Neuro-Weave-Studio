@@ -1227,6 +1227,19 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo, type Lo
         kerasEnabled: false,
         worker: { api: 'native', backend: 'pytorch', device_id: 'cpu' },
       },
+      {
+        name: 'causal-self-keras-pytorch',
+        catalogNode: 'Causal Self-attention',
+        definitionId: 'attention.causal_self',
+        includeContext: false,
+        inputLabels: ['Input Sequence'],
+        parameters: { num_heads: 2, key_dim: 4, use_bias: true },
+        staticOutputShape: [null, 5, 8],
+        runtimeOutputShape: [1, 5, 8],
+        parameterCount: 288,
+        kerasEnabled: true,
+        worker: { api: 'keras', backend: 'pytorch', device_id: 'cpu' },
+      },
     ]
 
     test.describe('NW-T3-06 attention primitive catalog slice', () => {
@@ -1250,7 +1263,7 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo, type Lo
         const metadata = await metadataResponse.json() as Record<string, unknown>
         const attention = catalog.nodes.filter((item) => item.id.startsWith('attention.'))
         expect(attention.map((item) => item.id).sort()).toEqual(
-          ['attention.cross', 'attention.multi_head', 'attention.self'].sort(),
+          ['attention.causal_self', 'attention.cross', 'attention.multi_head', 'attention.self'].sort(),
         )
         for (const item of attention) {
           expect(item.implementations.keras?.supported).toBe(true)
@@ -1261,7 +1274,7 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo, type Lo
 
         await page.goto('/builder')
         await expect(page.getByRole('heading', { name: 'Node catalog' })).toBeVisible()
-        await page.getByRole('button', { name: /Transformer 9 nodes/ }).click()
+        await page.getByRole('button', { name: /Transformer \d+ nodes/ }).click()
         for (const candidate of attentionCases.slice(0, 3)) {
           await expect(page.getByRole('button', {
             name: new RegExp(`${candidate.catalogNode} ${candidate.definitionId} · operation`),
@@ -3656,7 +3669,7 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo, type Lo
 
         await page.goto('/builder')
         await expect(page.getByRole('heading', { name: 'Node catalog' })).toBeVisible()
-        await page.getByRole('button', { name: /Transformer 9 nodes/ }).click()
+        await page.getByRole('button', { name: /Transformer \d+ nodes/ }).click()
         for (const candidate of transformerCases.slice(0, 6)) {
           await expect(page.getByRole('button', {
             name: new RegExp(candidate.catalogNode + ' ' + candidate.definitionId + ' · operation'),

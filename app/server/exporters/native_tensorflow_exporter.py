@@ -759,7 +759,16 @@ class NativeTensorFlowSourceExporter(SourceExporter):
             "    return value + encoding[None, :, :]",
             "",
             "",
-            "def _multi_head_attention(query, context, query_kernel, query_bias, key_kernel, key_bias, value_kernel, value_bias, output_kernel, output_bias, heads, key_dim, value_dim, output_shape):",
+            "def _causal_mask(query, keep=None):",
+            "    positions = tf.range(tf.shape(query)[1])",
+            "    rows, columns = positions[None, :, None], positions[None, None, :]",
+            "    allowed = rows >= columns",
+            "    if keep is None: return allowed",
+            "    # A row with nothing to attend to would turn the softmax into NaN.",
+            "    return allowed & (keep[:, None, :] | (rows == columns))",
+            "",
+            "",
+            "def _multi_head_attention(query, context, query_kernel, query_bias, key_kernel, key_bias, value_kernel, value_bias, output_kernel, output_bias, heads, key_dim, value_dim, output_shape, attention_mask=None):",
             "    query_projection = tf.matmul(query, query_kernel)",
             "    key_projection = tf.matmul(context, key_kernel)",
             "    value_projection = tf.matmul(context, value_kernel)",
@@ -770,6 +779,7 @@ class NativeTensorFlowSourceExporter(SourceExporter):
             "    key_projection = tf.transpose(tf.reshape(key_projection, [tf.shape(context)[0], tf.shape(context)[1], heads, key_dim]), [0, 2, 1, 3])",
             "    value_projection = tf.transpose(tf.reshape(value_projection, [tf.shape(context)[0], tf.shape(context)[1], heads, value_dim]), [0, 2, 1, 3])",
             "    scores = tf.einsum('bhqd,bhkd->bhqk', query_projection, key_projection) / tf.sqrt(tf.cast(key_dim, query.dtype))",
+            "    if attention_mask is not None: scores = tf.where(attention_mask[:, None], scores, scores.dtype.min)",
             "    weights = tf.nn.softmax(scores, axis=-1)",
             "    attended = tf.einsum('bhqk,bhkv->bhqv', weights, value_projection)",
             "    attended = tf.reshape(tf.transpose(attended, [0, 2, 1, 3]), [tf.shape(query)[0], tf.shape(query)[1], heads * value_dim])",
@@ -1390,7 +1400,12 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                         f"        self.{name}_project_bias = tf.Variable(tf.zeros([{input_dimension}], tf.float32), name={name + '_project_bias'!r})",
                     ]
                 )
-            elif definition in {"attention.multi_head", "attention.self", "attention.cross"}:
+            elif definition in {
+                "attention.multi_head",
+                "attention.self",
+                "attention.causal_self",
+                "attention.cross",
+            }:
                 if int(params.get("layers", 1)) != 1:
                     raise ValueError("Native TensorFlow attention supports layers=1 only")
                 query_spec = source_spec
@@ -1875,7 +1890,12 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                             f"        {current} = _layer_norm({current}, self.{prefix}_output_norm_gamma, self.{prefix}_output_norm_beta)"
                         )
                 lines.append(f"        {name} = {current}")
-            elif definition in {"attention.multi_head", "attention.self", "attention.cross"}:
+            elif definition in {
+                "attention.multi_head",
+                "attention.self",
+                "attention.causal_self",
+                "attention.cross",
+            }:
                 if int(params.get("layers", 1)) != 1:
                     raise ValueError("Native TensorFlow attention supports layers=1 only")
                 raw_output_shape = params.get("output_shape")
@@ -1891,11 +1911,15 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                     )
                 query = source_by_port.get("query", source)
                 context = source_by_port.get("context", query)
+                attention_mask = ""
+                if definition == "attention.causal_self":
+                    mask_inputs = [query, *filter(None, [source_by_port.get("mask")])]
+                    attention_mask = f", _causal_mask({', '.join(mask_inputs)})"
                 value_dimension = int(
                     params.get("value_dim", params.get("key_dim", 64)) or params.get("key_dim", 64)
                 )
                 lines.append(
-                    f"        {name} = _multi_head_attention({query}, {context}, self.{name}_query_kernel, self.{name}_query_bias, self.{name}_key_kernel, self.{name}_key_bias, self.{name}_value_kernel, self.{name}_value_bias, self.{name}_output_kernel, self.{name}_output_bias, {int(params.get('num_heads', 8))}, {int(params.get('key_dim', 64))}, {value_dimension}, {output_shape!r})"
+                    f"        {name} = _multi_head_attention({query}, {context}, self.{name}_query_kernel, self.{name}_query_bias, self.{name}_key_kernel, self.{name}_key_bias, self.{name}_value_kernel, self.{name}_value_bias, self.{name}_output_kernel, self.{name}_output_bias, {int(params.get('num_heads', 8))}, {int(params.get('key_dim', 64))}, {value_dimension}, {output_shape!r}{attention_mask})"
                 )
             elif definition == "transformer.attention_mask":
                 lines.append(f"        {name} = {source}")

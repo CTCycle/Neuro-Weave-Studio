@@ -337,6 +337,23 @@ def _attention_output_dimensions(
 
 
 ###############################################################################
+def _check_causal_attention_inputs(query: TensorSpec, mask: TensorSpec | None) -> None:
+    if query.dtype not in FLOATING_DTYPES:
+        raise ShapeInferenceError("Causal self-attention requires a floating-point query")
+    if mask is None:
+        return
+    if mask.dtype is not DataType.BOOL:
+        raise ShapeInferenceError("The padding mask must be boolean")
+    if mask.rank != 2:
+        raise ShapeInferenceError("The padding mask requires rank 2: batch, sequence")
+    for mask_size, query_size in zip(mask.shape, query.shape[:2], strict=True):
+        if isinstance(mask_size, int) and isinstance(query_size, int) and mask_size != query_size:
+            raise ShapeInferenceError(
+                "The padding mask must match the query batch and sequence dimensions"
+            )
+
+
+###############################################################################
 def _attention_parameter_count(
     *,
     query_dimension: int | None,
@@ -1388,6 +1405,8 @@ def infer_shapes(
                 and query.shape[0] != context.shape[0]
             ):
                 raise ShapeInferenceError("Attention query and context batch dimensions must match")
+            if node.definition_id == "attention.causal_self":
+                _check_causal_attention_inputs(query, input_specs_by_port.get("mask"))
             if (
                 execution_backend == ExecutionBackend.JAX
                 and keras_enabled
@@ -1469,7 +1488,12 @@ def infer_shapes(
                     )
                 )
                 continue
-            if node.definition_id in {"attention.multi_head", "attention.self", "attention.cross"}:
+            if node.definition_id in {
+                "attention.multi_head",
+                "attention.self",
+                "attention.causal_self",
+                "attention.cross",
+            }:
                 layers = _optional_positive_int(parameters, "layers", 1)
                 if layers != 1:
                     raise ShapeInferenceError(

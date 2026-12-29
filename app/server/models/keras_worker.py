@@ -17,6 +17,7 @@ from domain.graph import ModelGraph
 from domain.ports import materialized_outputs
 from exporters.node_emitters import NodeRuntimeContext, registry_for_backend
 from models.keras_layers import (
+    CausalAttentionMask,
     ConstantSource,
     GeluActivation,
     LearnedPositionalEncoding,
@@ -741,9 +742,18 @@ def build_model(
                     ),
                 )(current)
             tensors[node_id] = current
-        elif definition in {"attention.multi_head", "attention.self", "attention.cross"}:
+        elif definition in {
+            "attention.multi_head",
+            "attention.self",
+            "attention.causal_self",
+            "attention.cross",
+        }:
             query = inputs[0]
-            value = inputs[1] if len(inputs) > 1 else query
+            causal = definition == "attention.causal_self"
+            value = inputs[1] if len(inputs) > 1 and not causal else query
+            attention_mask = (
+                CausalAttentionMask(name=f"{node.id}_causal_mask")(*inputs) if causal else None
+            )
             tensors[node_id] = layers.MultiHeadAttention(
                 num_heads=params.get("num_heads", 8),
                 key_dim=params.get("key_dim", 64),
@@ -767,7 +777,7 @@ def build_model(
                 seed=params.get("seed"),
                 **_base_layer_kwargs(params),
                 name=node.id,
-            )(query, value)
+            )(query, value, attention_mask=attention_mask)
         elif definition == "merge.residual":
             tensors[node_id] = layers.Add(name=node.id)(inputs)
         elif definition == "transformer.positional_encoding" and params.get("mode") == "learned":

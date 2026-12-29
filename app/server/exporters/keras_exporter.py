@@ -472,6 +472,23 @@ class KerasSourceExporter(SourceExporter):
                     "        return {**super().get_config(), 'sequence_length': self.sequence_length, 'feature_dim': self.feature_dim}",
                 ]
             )
+        if any(node.definition_id == "attention.causal_self" for node in graph.nodes):
+            lines.extend(
+                [
+                    "",
+                    "",
+                    "@keras.saving.register_keras_serializable(package='NeuroWeave')",
+                    "class CausalAttentionMask(layers.Layer):",
+                    "    def call(self, inputs, keep=None):",
+                    "        positions = keras.ops.arange(keras.ops.shape(inputs)[1])",
+                    "        rows, columns = positions[None, :, None], positions[None, None, :]",
+                    "        allowed = rows >= columns",
+                    "        if keep is None: return allowed",
+                    "        # A row with nothing to attend to would turn the softmax into NaN.",
+                    "        visible = keras.ops.logical_or(keep[:, None, :], rows == columns)",
+                    "        return keras.ops.logical_and(allowed, visible)",
+                ]
+            )
         if any(
             node.definition_id
             in {
@@ -1278,9 +1295,22 @@ class KerasSourceExporter(SourceExporter):
                     )
                     current = current_name
                 lines.append(f"    {variable} = {current}")
-            elif definition in {"attention.multi_head", "attention.self", "attention.cross"}:
+            elif definition in {
+                "attention.multi_head",
+                "attention.self",
+                "attention.causal_self",
+                "attention.cross",
+            }:
                 query = inputs[0]
-                value = inputs[1] if len(inputs) > 1 else query
+                causal = definition == "attention.causal_self"
+                value = inputs[1] if len(inputs) > 1 and not causal else query
+                mask_argument = ""
+                if causal:
+                    mask_name = f"{node.id}_causal_mask"
+                    lines.append(
+                        f"    {variable}_mask = CausalAttentionMask(name={mask_name!r})({', '.join(inputs)})"
+                    )
+                    mask_argument = f", attention_mask={variable}_mask"
                 kwargs = self._constructor_kwargs(
                     parameters,
                     graph,
@@ -1321,7 +1351,7 @@ class KerasSourceExporter(SourceExporter):
                     },
                 )
                 lines.append(
-                    f"    {variable} = layers.MultiHeadAttention({kwargs})({query}, {value})"
+                    f"    {variable} = layers.MultiHeadAttention({kwargs})({query}, {value}{mask_argument})"
                 )
             elif definition == "merge.residual":
                 lines.append(

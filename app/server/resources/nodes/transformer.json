@@ -225,6 +225,97 @@
       "documentation_ref": "assets/docs/nodes/transformer_layers.md"
     },
     {
+      "id": "attention.causal_self",
+      "version": 1,
+      "display_name": "Causal Self-attention",
+      "category": "transformer",
+      "description": "Self-attention in which each position sees only itself and earlier positions.",
+      "inputs": [
+        {
+          "id": "query",
+          "display_name": "Query",
+          "kind": "tensor",
+          "required": true,
+          "accepts_multiple": false,
+          "rank": 3
+        },
+        {
+          "id": "mask",
+          "display_name": "Padding mask",
+          "kind": "tensor",
+          "required": false,
+          "accepts_multiple": false,
+          "rank": 2,
+          "description": "Boolean [batch, sequence] tensor: true keeps a position, false hides it from the others."
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "display_name": "Output",
+          "kind": "tensor",
+          "required": true,
+          "accepts_multiple": false,
+          "rank": 3
+        }
+      ],
+      "parameters": [
+        {
+          "id": "num_heads",
+          "display_name": "Num Heads",
+          "type": "integer",
+          "default": 8,
+          "required": false,
+          "options": [],
+          "constraints": {
+            "min": 1
+          }
+        },
+        {
+          "id": "key_dim",
+          "display_name": "Key Dim",
+          "type": "integer",
+          "default": 64,
+          "required": false,
+          "options": [],
+          "constraints": {
+            "min": 1
+          }
+        },
+        {
+          "id": "use_bias",
+          "display_name": "Use bias",
+          "type": "boolean",
+          "default": true,
+          "required": false,
+          "options": [],
+          "constraints": {}
+        }
+      ],
+      "shape_rule": {
+        "kind": "attention",
+        "config": {}
+      },
+      "implementations": {
+        "keras": {
+          "supported": true,
+          "execution_backends": {
+            "tensorflow": true,
+            "pytorch": true,
+            "jax": true
+          }
+        }
+      },
+      "ui": {
+        "icon": "Sparkles",
+        "accent": "fuchsia",
+        "width": 250,
+        "height": 120
+      },
+      "deprecated": false,
+      "documentation_ref": "assets/docs/nodes/transformer_layers.md"
+    },
+    {
       "id": "attention.cross",
       "version": 1,
       "display_name": "Cross-attention",

@@ -385,11 +385,21 @@ class PyTorchSourceExporter(SourceExporter):
             "    return value + encoding.unsqueeze(0)",
             "",
             "",
-            "def _multi_head_attention(query, context, query_projection, key_projection, value_projection, output_projection, heads, key_dim, value_dim, output_shape):",
+            "def _causal_mask(query, keep=None):",
+            "    positions = torch.arange(query.shape[1], device=query.device)",
+            "    rows, columns = positions[None, :, None], positions[None, None, :]",
+            "    allowed = rows >= columns",
+            "    if keep is None: return allowed",
+            "    # A row with nothing to attend to would turn the softmax into NaN.",
+            "    return allowed & (keep[:, None, :] | (rows == columns))",
+            "",
+            "",
+            "def _multi_head_attention(query, context, query_projection, key_projection, value_projection, output_projection, heads, key_dim, value_dim, output_shape, attention_mask=None):",
             "    query_projection = query_projection(query).reshape(query.shape[0], query.shape[1], heads, key_dim).transpose(1, 2)",
             "    key_projection = key_projection(context).reshape(context.shape[0], context.shape[1], heads, key_dim).transpose(1, 2)",
             "    value_projection = value_projection(context).reshape(context.shape[0], context.shape[1], heads, value_dim).transpose(1, 2)",
             "    scores = torch.matmul(query_projection, key_projection.transpose(-2, -1)) / (key_dim ** 0.5)",
+            "    if attention_mask is not None: scores = scores.masked_fill(~attention_mask[:, None], torch.finfo(scores.dtype).min)",
             "    weights = torch.softmax(scores, dim=-1)",
             "    attended = torch.matmul(weights, value_projection).transpose(1, 2).reshape(query.shape[0], query.shape[1], heads * value_dim)",
             "    result = output_projection(attended)",
@@ -842,7 +852,12 @@ class PyTorchSourceExporter(SourceExporter):
                         if bool(params.get("trainable", True))
                         else f"        self.register_buffer({name + '_embedding'!r}, torch.zeros({(sequence_length, feature_dimension)!r}))"
                     )
-            elif definition in {"attention.multi_head", "attention.self", "attention.cross"}:
+            elif definition in {
+                "attention.multi_head",
+                "attention.self",
+                "attention.causal_self",
+                "attention.cross",
+            }:
                 query_spec = source_spec
                 context_spec = source_spec
                 for binding in item.input_bindings:
@@ -1430,7 +1445,12 @@ class PyTorchSourceExporter(SourceExporter):
                     if not pre_norm:
                         lines.append(f"        {current} = self.{prefix}_output_norm({current})")
                 lines.append(f"        {name} = {current}")
-            elif definition in {"attention.multi_head", "attention.self", "attention.cross"}:
+            elif definition in {
+                "attention.multi_head",
+                "attention.self",
+                "attention.causal_self",
+                "attention.cross",
+            }:
                 if int(params.get("layers", 1)) != 1:
                     raise ValueError("Native PyTorch attention supports layers=1 only")
                 raw_output_shape = params.get("output_shape")
@@ -1448,11 +1468,15 @@ class PyTorchSourceExporter(SourceExporter):
                     )
                 query = source_by_port.get("query", source)
                 context = source_by_port.get("context", query)
+                attention_mask = ""
+                if definition == "attention.causal_self":
+                    mask_inputs = [query, *filter(None, [source_by_port.get("mask")])]
+                    attention_mask = f", _causal_mask({', '.join(mask_inputs)})"
                 value_dimension = int(
                     params.get("value_dim", params.get("key_dim", 64)) or params.get("key_dim", 64)
                 )
                 lines.append(
-                    f"        {name} = _multi_head_attention({query}, {context}, self.{name}_query, self.{name}_key, self.{name}_value, self.{name}_output, {int(params.get('num_heads', 8))}, {int(params.get('key_dim', 64))}, {value_dimension}, {output_shape!r})"
+                    f"        {name} = _multi_head_attention({query}, {context}, self.{name}_query, self.{name}_key, self.{name}_value, self.{name}_output, {int(params.get('num_heads', 8))}, {int(params.get('key_dim', 64))}, {value_dimension}, {output_shape!r}{attention_mask})"
                 )
             elif definition == "transformer.attention_mask":
                 lines.append(f"        {name} = {source}")

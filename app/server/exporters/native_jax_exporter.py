@@ -515,11 +515,21 @@ class NativeJaxSourceExporter(SourceExporter):
             "    return value + encoding[None, :, :]",
             "",
             "",
-            "def _scaled_dot_product_attention(query, key, value, heads, key_dim, value_dim):",
+            "def _causal_mask(query, keep=None):",
+            "    positions = jnp.arange(query.shape[1])",
+            "    rows, columns = positions[None, :, None], positions[None, None, :]",
+            "    allowed = rows >= columns",
+            "    if keep is None: return allowed",
+            "    # A row with nothing to attend to would turn the softmax into NaN.",
+            "    return allowed & (keep[:, None, :] | (rows == columns))",
+            "",
+            "",
+            "def _scaled_dot_product_attention(query, key, value, heads, key_dim, value_dim, attention_mask=None):",
             "    query = query.reshape(query.shape[0], query.shape[1], heads, key_dim).transpose(0, 2, 1, 3)",
             "    key = key.reshape(key.shape[0], key.shape[1], heads, key_dim).transpose(0, 2, 1, 3)",
             "    value = value.reshape(value.shape[0], value.shape[1], heads, value_dim).transpose(0, 2, 1, 3)",
             "    scores = jnp.einsum('bhqd,bhkd->bhqk', query, key) / (key_dim ** 0.5)",
+            "    if attention_mask is not None: scores = jnp.where(attention_mask[:, None], scores, jnp.finfo(scores.dtype).min)",
             "    weights = jax.nn.softmax(scores, axis=-1)",
             "    attended = jnp.einsum('bhqk,bhkv->bhqv', weights, value)",
             "    return attended.transpose(0, 2, 1, 3).reshape(query.shape[0], -1, heads * value_dim)",
@@ -951,11 +961,20 @@ class NativeJaxSourceExporter(SourceExporter):
                     lines.append(f"        {name} = {current}")
                     if not bool(params.get("return_sequences", False)):
                         lines.append(f"        {name} = {name}[:, -1, :]")
-            elif definition in {"attention.multi_head", "attention.self", "attention.cross"}:
+            elif definition in {
+                "attention.multi_head",
+                "attention.self",
+                "attention.causal_self",
+                "attention.cross",
+            }:
                 if int(params.get("layers", 1)) != 1:
                     raise ValueError("Native JAX attention supports layers=1 only")
                 query = source_by_port.get("query", source)
                 context = source_by_port.get("context", query)
+                attention_mask = ""
+                if definition == "attention.causal_self":
+                    mask_inputs = [query, *filter(None, [source_by_port.get("mask")])]
+                    attention_mask = f", _causal_mask({', '.join(mask_inputs)})"
                 query_spec = source_spec
                 context_spec = source_spec
                 for binding in item.input_bindings:
@@ -1010,7 +1029,7 @@ class NativeJaxSourceExporter(SourceExporter):
                     f"        {name}_value = nn.Dense(features={heads * value_dimension}, use_bias={use_bias!r}, name={name + '_value'!r})({context})"
                 )
                 lines.append(
-                    f"        {name}_attended = _scaled_dot_product_attention({name}_query, {name}_key, {name}_value, {heads}, {key_dimension}, {value_dimension})"
+                    f"        {name}_attended = _scaled_dot_product_attention({name}_query, {name}_key, {name}_value, {heads}, {key_dimension}, {value_dimension}{attention_mask})"
                 )
                 lines.append(
                     f"        {name} = nn.Dense(features={output_dimension}, use_bias={use_bias!r}, name={name + '_output'!r})({name}_attended)"
