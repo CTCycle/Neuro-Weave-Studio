@@ -1509,7 +1509,7 @@ test('keeps read-only previews, compact Builder controls, and modal bounds usabl
   }
 })
 
-type WorkflowNode = { definition: string; parameters?: Record<string, unknown>; from?: string[]; port?: string; shape: number[] }
+type WorkflowNode = { definition: string; parameters?: Record<string, unknown>; from?: string[]; port?: string; ports?: string[]; shape: number[] }
 
 // One representative model per node family, alternating Keras and native execution.
 const representativeWorkflows: Array<{ name: string; keras: boolean; nodes: Record<string, WorkflowNode> }> = [
@@ -1556,6 +1556,28 @@ const representativeWorkflows: Array<{ name: string; keras: boolean; nodes: Reco
       prediction: { definition: 'output.regression', from: ['result'], shape: [1, 4] },
     },
   },
+  {
+    name: 'causal language model', keras: true, nodes: {
+      tokens: { definition: 'input.tensor', parameters: { shape: [5], dtype: 'int64' }, shape: [1, 5] },
+      kept: { definition: 'input.tensor', parameters: { shape: [5], dtype: 'bool' }, shape: [1, 5] },
+      embedded: { definition: 'layer.embedding', parameters: { vocabulary_size: 12, embedding_dim: 8 }, from: ['tokens'], shape: [1, 5, 8] },
+      attended: { definition: 'attention.causal_self', parameters: { num_heads: 2, key_dim: 4 }, from: ['embedded', 'kept'], ports: ['query', 'mask'], shape: [1, 5, 8] },
+      logits: { definition: 'layer.dense', parameters: { units: 12 }, from: ['attended'], shape: [1, 5, 12] },
+      prediction: { definition: 'output.custom', from: ['logits'], shape: [1, 5, 12] },
+    },
+  },
+  {
+    name: 'conditional lookup', keras: false, nodes: {
+      left: { definition: 'input.tensor', parameters: { shape: [4] }, shape: [1, 4] },
+      right: { definition: 'input.tensor', parameters: { shape: [4] }, shape: [1, 4] },
+      condition: { definition: 'math.greater', from: ['left', 'right'], port: 'inputs', shape: [1, 4] },
+      larger: { definition: 'math.where', from: ['condition', 'left', 'right'], ports: ['condition', 'when_true', 'when_false'], shape: [1, 4] },
+      position: { definition: 'math.argmax', from: ['larger'], shape: [1] },
+      index: { definition: 'math.reshape', parameters: { target_shape: [1] }, from: ['position'], shape: [1, 1] },
+      peak: { definition: 'math.take_along_axis', from: ['larger', 'index'], ports: ['input', 'indices'], shape: [1, 1] },
+      prediction: { definition: 'output.regression', from: ['peak'], shape: [1, 1] },
+    },
+  },
 ]
 
 function workflowGraph(nodes: Record<string, WorkflowNode>) {
@@ -1567,10 +1589,36 @@ function workflowGraph(nodes: Record<string, WorkflowNode>) {
       position: { x: 48 + index * 300, y: 144 + (index % 2) * 160 }, parameters: node.parameters ?? {},
     })),
     edges: entries.flatMap(([id, node]) => (node.from ?? []).map((source, index) => ({
-      id: `${id}-${index}`, source_node_id: source, source_port_id: 'output', target_node_id: id, target_port_id: node.port ?? 'input',
+      id: `${id}-${index}`, source_node_id: source, source_port_id: 'output', target_node_id: id, target_port_id: node.ports?.[index] ?? node.port ?? 'input',
     }))),
   }
 }
+
+test('keeps each Select input on the port it was connected to', async ({ page, request }) => {
+  const select = representativeWorkflows.find((workflow) => workflow.name === 'conditional lookup')!
+  const { left, right, condition, larger } = select.nodes
+  const model = workflowGraph({ left, right, condition, larger: { ...larger, from: [] } })
+  const fixture = await createProject(request, `Select ports ${Date.now()}`, model, false)
+  try {
+    await page.goto(`/builder/${fixture.id}`)
+    await waitForCanvasFit(page)
+    // Connect in reverse, so the saved order cannot stand in for the port names.
+    for (const [index, [source, port]] of [['right', 'When false'], ['left', 'When true'], ['condition', 'Condition']].entries()) {
+      const target = page.getByRole('group', { name: 'Node larger', exact: true }).getByRole('button', { name: new RegExp(`^Port ${port} \\(input\\)`) })
+      await page.getByRole('group', { name: `Node ${source}`, exact: true }).getByRole('button', { name: /^Port Output/ }).press('Enter')
+      await target.press('Enter')
+      await expect(page.locator('f-connection path.f-connection-selection')).toHaveCount(index + 3)
+    }
+    const saved = page.waitForResponse((response) => response.url().endsWith(`/api/projects/${fixture.id}`) && response.request().method() === 'PUT')
+    await page.getByRole('button', { name: 'Save model', exact: true }).click()
+    expect((await saved).ok()).toBeTruthy()
+    const project = await (await request.get(`/api/projects/${fixture.id}`)).json() as { graph: { edges: Array<{ source_node_id: string; target_node_id: string; target_port_id: string }> } }
+    const ports = project.graph.edges.filter((edge) => edge.target_node_id === 'larger').map((edge) => [edge.target_port_id, edge.source_node_id])
+    expect(Object.fromEntries(ports)).toEqual({ condition: 'condition', when_true: 'left', when_false: 'right' })
+  } finally {
+    await deleteProject(request, fixture.id)
+  }
+})
 
 test.describe('workflow runtime jobs', () => {
   // RuntimeController intentionally leases one CPU device per backend process.
@@ -1677,6 +1725,11 @@ test.describe('workflow runtime jobs', () => {
         if (nodeIds.includes('total')) {
           const [left, right, result] = [await values('left'), await values('right'), await values('result')]
           result.forEach((value, index) => expect(value).toBeCloseTo((left[index] + right[index]) * left[index], 4))
+        }
+        if (nodeIds.includes('larger')) {
+          const [left, right, larger, peak] = [await values('left'), await values('right'), await values('larger'), await values('peak')]
+          larger.forEach((value, index) => expect(value).toBeCloseTo(Math.max(left[index], right[index]), 4))
+          expect(peak[0]).toBeCloseTo(Math.max(...larger), 4)
         }
         await page.getByRole('dialog').getByRole('button', { name: 'Close tensor inspection' }).click()
 
