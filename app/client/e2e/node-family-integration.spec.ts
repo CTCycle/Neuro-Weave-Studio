@@ -981,7 +981,7 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo, type Lo
           .filter(Boolean) as string[]),
       )
       await page.getByRole('textbox', { name: 'Search nodes' }).fill(displayName)
-      const item = page.locator('.catalog-item').filter({ hasText: displayName }).first()
+      const item = page.locator('.catalog-item').filter({ has: page.locator('strong').getByText(displayName, { exact: true }) }).first()
       await expect(item, `Catalog node ${displayName} should be available`).toBeEnabled()
       await item.click()
       await expect(nodes).toHaveCount(before.size + 1)
