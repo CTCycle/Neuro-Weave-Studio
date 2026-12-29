@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -693,7 +694,7 @@ def test_project_import_maps_persistence_conflict_to_409(
                 "name": "Imported model",
                 "execution_backend": "pytorch",
                 "keras_enabled": True,
-                "graph": {"schema_version": 6},
+                "graph": {"schema_version": 6, "nodes": [], "edges": []},
             }
         }
     )
@@ -1221,3 +1222,295 @@ def test_pytorch_compile_capability_requires_msvc_on_windows(
     assert pytorch_worker_module.PyTorchWorker().native_compilation_capabilities() == {
         "pytorch_compile": False
     }
+
+
+# Storage and import integrity
+
+
+###############################################################################
+def _exported_bundle(client: httpx2.Client) -> tuple[str, dict[str, Any]]:
+    project = client.post("/api/projects", json=project_payload()).json()
+    return project["id"], client.get(f"/api/projects/{project['id']}/export").json()
+
+
+###############################################################################
+@pytest.mark.parametrize("operation", ["create", "update", "import"])
+def test_connection_to_a_missing_node_is_never_stored(
+    client: httpx2.Client, operation: str
+) -> None:
+    project_id, bundle = _exported_bundle(client)
+    project_url = f"/api/projects/{project_id}"
+    stored = client.get(project_url).json()
+    listed = client.get("/api/projects").json()
+    payload = cast(dict[str, Any], project_payload())
+    for graph in (payload["graph"], bundle["project"]["graph"]):
+        graph["edges"][1]["target_node_id"] = "ghost"
+
+    if operation == "create":
+        rejected = client.post("/api/projects", json=payload)
+    elif operation == "update":
+        rejected = client.put(project_url, json=payload | {"expected_revision": 1})
+    else:
+        rejected = client.post("/api/projects/import", json=bundle)
+
+    assert rejected.status_code == 422, rejected.text
+    message = rejected.json()["detail"][0]["msg"]
+    assert "Connection 'e2' references missing node 'ghost'" in message
+    assert client.get("/api/projects").json() == listed
+    assert client.get(project_url).json() == stored
+
+
+###############################################################################
+def test_project_name_is_stripped_and_cannot_be_blank(client: httpx2.Client) -> None:
+    blank = client.post("/api/projects", json=project_payload() | {"name": " \t\n "})
+    assert blank.status_code == 422, blank.text
+    assert client.get("/api/projects").json()["projects"] == []
+
+    created = client.post("/api/projects", json=project_payload() | {"name": "  Padded \n"})
+
+    assert created.status_code == 201, created.text
+    assert created.json()["name"] == "Padded"
+
+
+###############################################################################
+@pytest.mark.parametrize("target", ["parameter", "position"])
+@pytest.mark.parametrize("number", [float("nan"), float("inf")], ids=["nan", "infinity"])
+def test_non_finite_numbers_are_rejected_with_a_json_error(
+    client: httpx2.Client, target: str, number: float
+) -> None:
+    payload = cast(dict[str, Any], project_payload())
+    node = payload["graph"]["nodes"][1]
+    if target == "parameter":
+        node["parameters"]["units"] = number
+    else:
+        node["position"]["x"] = number
+
+    rejected = client.post(
+        "/api/projects",
+        content=json.dumps(payload),
+        headers={"content-type": "application/json"},
+    )
+
+    assert rejected.status_code == 422, rejected.text
+    detail = json.loads(rejected.text, parse_constant=pytest.fail)["detail"]
+    assert isinstance(detail, list) and detail
+    for error in detail:
+        assert error["loc"] and error["msg"]
+        assert "input" not in error
+    assert client.get("/api/projects").json()["projects"] == []
+
+
+###############################################################################
+def test_duplicating_a_maximum_length_name_stays_within_the_limit(
+    client: httpx2.Client,
+) -> None:
+    created = client.post("/api/projects", json=project_payload() | {"name": "n" * 160})
+    assert created.status_code == 201, created.text
+
+    duplicate = client.post(f"/api/projects/{created.json()['id']}/duplicate", json={})
+
+    assert duplicate.status_code == 201, duplicate.text
+    assert duplicate.json()["name"].endswith(" copy")
+    assert len(duplicate.json()["name"]) <= 160
+
+
+###############################################################################
+@pytest.mark.parametrize(
+    "corrupt",
+    [
+        lambda bundle: bundle.update(format="other-project"),
+        lambda bundle: bundle.update(format_version=6),
+        lambda bundle: bundle.update(format_version=8),
+        lambda bundle: bundle["project"].pop("name"),
+        lambda bundle: bundle["project"].pop("graph"),
+        lambda bundle: bundle["project"]["graph"].pop("edges"),
+        lambda bundle: bundle["project"]["graph"]["nodes"][1].update(id="input"),
+        lambda bundle: bundle["project"]["graph"]["edges"][1].update(id="e1"),
+        lambda bundle: bundle["project"]["graph"]["edges"][1].update(source_node_id="ghost"),
+    ],
+    ids=[
+        "wrong-format-marker",
+        "older-version",
+        "newer-version",
+        "missing-name",
+        "missing-graph",
+        "missing-connections",
+        "duplicate-node-ids",
+        "duplicate-edge-ids",
+        "dangling-connection",
+    ],
+)
+def test_rejected_project_import_leaves_the_catalog_unchanged(
+    client: httpx2.Client, corrupt: Callable[[dict[str, Any]], object]
+) -> None:
+    _, bundle = _exported_bundle(client)
+    listed = client.get("/api/projects").json()
+    corrupt(bundle)
+
+    rejected = client.post("/api/projects/import", json=bundle)
+
+    assert 400 <= rejected.status_code < 500, rejected.text
+    detail = rejected.json()["detail"]
+    assert detail
+    assert isinstance(detail, str) or all(error["msg"] for error in detail)
+    assert client.get("/api/projects").json() == listed
+
+
+###############################################################################
+# Each architecture: (nodes as (id, definition, parameters), edges as (source, target)).
+_ARCHITECTURES: dict[str, tuple[str, bool, list[tuple[str, str, dict[str, object]]], str]] = {
+    "mlp": (
+        "pytorch",
+        True,
+        [
+            ("input", "input.tabular", {"shape": [8]}),
+            ("hidden", "layer.dense", {"units": 16, "activation": "relu"}),
+            ("head", "layer.dense", {"units": 3, "activation": "softmax"}),
+            ("output", "output.classification", {}),
+        ],
+        "input>hidden hidden>head head>output",
+    ),
+    "cnn": (
+        "tensorflow",
+        True,
+        [
+            ("input", "input.image", {"shape": [16, 16, 3]}),
+            ("conv", "conv.conv2d", {"filters": 8, "activation": "relu"}),
+            ("pool", "conv.max_pool2d", {}),
+            ("flatten", "layer.flatten", {}),
+            ("head", "layer.dense", {"units": 4, "activation": "softmax"}),
+            ("output", "output.classification", {}),
+        ],
+        "input>conv conv>pool pool>flatten flatten>head head>output",
+    ),
+    "autoencoder": (
+        "jax",
+        True,
+        [
+            ("input", "input.tabular", {"shape": [16]}),
+            ("encoder", "layer.dense", {"units": 8, "activation": "relu"}),
+            ("bottleneck", "layer.dense", {"units": 3}),
+            ("decoder", "layer.dense", {"units": 8, "activation": "relu"}),
+            ("restore", "layer.dense", {"units": 16}),
+            ("output", "output.regression", {}),
+        ],
+        "input>encoder encoder>bottleneck bottleneck>decoder decoder>restore restore>output",
+    ),
+    "multi-branch": (
+        "pytorch",
+        False,
+        [
+            ("input", "input.tabular", {"shape": [8]}),
+            ("left", "layer.dense", {"units": 4, "activation": "relu"}),
+            ("right", "layer.dense", {"units": 6, "activation": "tanh"}),
+            ("merge", "math.concatenate", {}),
+            ("head", "layer.dense", {"units": 2}),
+            ("output", "output.regression", {}),
+        ],
+        "input>left input>right left>merge right>merge merge>head head>output",
+    ),
+    "multi-input-skip": (
+        "pytorch",
+        True,
+        [
+            ("first", "input.tabular", {"shape": [8]}),
+            ("second", "input.tabular", {"shape": [5]}),
+            ("hidden", "layer.dense", {"units": 8, "activation": "relu"}),
+            ("skip", "math.add", {}),
+            ("merge", "math.concatenate", {}),
+            ("output", "output.regression", {}),
+        ],
+        "first>hidden hidden>skip first>skip skip>merge second>merge merge>output",
+    ),
+}
+
+
+###############################################################################
+def _architecture_payload(name: str) -> dict[str, Any]:
+    backend, keras_enabled, nodes, connections = _ARCHITECTURES[name]
+    merges = {node_id for node_id, definition, _ in nodes if definition.startswith("math.")}
+    edges = []
+    for index, connection in enumerate(connections.split()):
+        source, target = connection.split(">")
+        edges.append(
+            {
+                "id": f"e{index}",
+                "source_node_id": source,
+                "source_port_id": "output",
+                "target_node_id": target,
+                "target_port_id": "inputs" if target in merges else "input",
+            }
+        )
+    return {
+        "name": f"Round trip {name}",
+        "description": f"Architecture {name}",
+        "execution_backend": backend,
+        "keras_enabled": keras_enabled,
+        "graph": {
+            "schema_version": 6,
+            "nodes": [
+                {
+                    "id": node_id,
+                    "definition_id": definition,
+                    "definition_version": 1,
+                    "label": "Custom label" if index == 1 else None,
+                    "position": {"x": 215.5 * index, "y": -40.25 * (index % 3)},
+                    "parameters": parameters,
+                    "locked": index == 2,
+                }
+                for index, (node_id, definition, parameters) in enumerate(nodes)
+            ],
+            "edges": edges,
+            "output_bindings": [{"node_id": "output", "port_id": "output"}],
+            "model_configuration": {"keras": {"random_seed": 7}},
+            "export_settings": {
+                "include_comments": False,
+                "include_shape_assertions": False,
+                "preferred_binary_format": "keras",
+            },
+        },
+    }
+
+
+###############################################################################
+def _assert_valid(client: httpx2.Client, project: dict[str, Any]) -> None:
+    result = client.post(
+        "/api/validation",
+        json={key: project[key] for key in ("graph", "execution_backend", "keras_enabled")},
+    ).json()
+    assert result["valid"], result["diagnostics"]
+
+
+###############################################################################
+@pytest.mark.parametrize("architecture", list(_ARCHITECTURES))
+def test_export_import_into_a_fresh_database_preserves_the_model(
+    tmp_path: Path, app_factory: Callable[..., FastAPI], architecture: str
+) -> None:
+    payload = _architecture_payload(architecture)
+    with TestClient(app_factory()) as source:
+        created = source.post("/api/projects", json=payload)
+        assert created.status_code == 201, created.text
+        original = created.json()
+        bundle = source.get(f"/api/projects/{original['id']}/export").json()
+        _assert_valid(source, bundle["project"])
+
+    fresh = app_factory(
+        database_path=tmp_path / "fresh.db", config_path=tmp_path / "fresh-config.json"
+    )
+    with TestClient(fresh) as target:
+        assert target.get("/api/projects").json()["projects"] == []
+        imported = target.post("/api/projects/import", json=bundle)
+        assert imported.status_code == 201, imported.text
+        copy = imported.json()
+        exported_again = target.get(f"/api/projects/{copy['id']}/export").json()
+        _assert_valid(target, exported_again["project"])
+
+    assert copy["id"] != original["id"]
+    assert exported_again["project"] == bundle["project"]
+    assert copy["graph"] == original["graph"]
+    for field in ("name", "description", "execution_backend", "keras_enabled"):
+        assert exported_again["project"][field] == payload[field]
+    saved, sent = bundle["project"]["graph"], payload["graph"]
+    for field in ("nodes", "edges", "output_bindings", "export_settings"):
+        assert saved[field] == sent[field]
+    assert saved["model_configuration"]["keras"]["random_seed"] == 7

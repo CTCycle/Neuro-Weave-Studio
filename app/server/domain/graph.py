@@ -3,11 +3,20 @@
 
 from __future__ import annotations
 
+import math
 from datetime import datetime
-from typing import Any, Literal, cast
+from typing import Annotated, Any, Literal, cast
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_serializer, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_serializer,
+    field_validator,
+    model_validator,
+)
 
 from common.timestamps import utc_now
 from domain.compilation_plan import CompilationPlan, CompilerObject
@@ -16,6 +25,12 @@ from domain.tensor import TensorSpec
 
 GRAPH_SCHEMA_VERSION = 6
 PROJECT_BUNDLE_FORMAT_VERSION = 7
+PROJECT_NAME_MAX_LENGTH = 160
+
+ProjectName = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=PROJECT_NAME_MAX_LENGTH),
+]
 
 
 ###############################################################################
@@ -173,21 +188,33 @@ class ModelGraph(BaseModel):
 
 ###############################################################################
 class ProjectCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=160)
+    name: ProjectName
     description: str = Field(default="", max_length=2000)
     execution_backend: ExecutionBackend
     keras_enabled: bool = True
     graph: ModelGraph = Field(default_factory=ModelGraph)
 
+    # -------------------------------------------------------------------------
+    @model_validator(mode="after")
+    def storable_graph(self) -> ProjectCreate:
+        require_storable_graph(self.graph)
+        return self
+
 
 ###############################################################################
 class ProjectUpdate(BaseModel):
-    name: str = Field(min_length=1, max_length=160)
+    name: ProjectName
     description: str = Field(default="", max_length=2000)
     execution_backend: ExecutionBackend
     keras_enabled: bool = True
     graph: ModelGraph
     expected_revision: int = Field(ge=1)
+
+    # -------------------------------------------------------------------------
+    @model_validator(mode="after")
+    def storable_graph(self) -> ProjectUpdate:
+        require_storable_graph(self.graph)
+        return self
 
 
 ###############################################################################
@@ -229,7 +256,7 @@ class ProjectListResponse(BaseModel):
 
 ###############################################################################
 class ProjectDuplicateRequest(BaseModel):
-    name: str | None = Field(default=None, max_length=160)
+    name: ProjectName | None = None
 
 
 ###############################################################################
@@ -239,12 +266,60 @@ class ProjectExportBundle(BaseModel):
     exported_at: datetime = Field(default_factory=utc_now)
     project: ProjectCreate
 
+    # -------------------------------------------------------------------------
+    @field_validator("project", mode="before")
+    @classmethod
+    def complete_graph(cls, project: object) -> object:
+        # A new project may omit its graph; a file that omits it was truncated.
+        if isinstance(project, dict):
+            graph = cast(dict[str, object], project).get("graph")
+            content = cast(dict[str, object], graph) if isinstance(graph, dict) else {}
+            missing = [field for field in ("nodes", "edges") if field not in content]
+            if missing:
+                raise ValueError(f"The model graph is incomplete: missing {', '.join(missing)}")
+        return cast(object, project)
+
 
 ###############################################################################
 class ShapeSummary(BaseModel):
     node_id: str
     outputs: dict[str, TensorSpec]
     parameter_count: int | None = None
+
+
+###############################################################################
+def require_storable_graph(graph: ModelGraph) -> None:
+    """Reject graphs that cannot be saved without losing or altering their content.
+
+    Incomplete or invalid drafts stay saveable; the validation service reports those.
+    """
+
+    node_ids = {node.id for node in graph.nodes}
+    for edge in graph.edges:
+        for node_id in (edge.source_node_id, edge.target_node_id):
+            if node_id not in node_ids:
+                raise ValueError(f"Connection '{edge.id}' references missing node '{node_id}'")
+    for node in graph.nodes:
+        for parameter_id, value in node.parameters.items():
+            if not _is_finite(value):
+                raise ValueError(
+                    f"Parameter '{parameter_id}' of node '{node.id}' must contain finite numbers"
+                )
+    if not _is_finite(graph.model_configuration.model_dump()):
+        raise ValueError("Model configuration must contain finite numbers")
+    if not _is_finite(graph.future_training_configuration):
+        raise ValueError("Future training configuration must contain finite numbers")
+
+
+###############################################################################
+def _is_finite(value: Any) -> bool:
+    if isinstance(value, float):
+        return math.isfinite(value)
+    if isinstance(value, dict):
+        return all(_is_finite(item) for item in cast(dict[str, Any], value).values())
+    if isinstance(value, list):
+        return all(_is_finite(item) for item in cast(list[Any], value))
+    return True
 
 
 ###############################################################################

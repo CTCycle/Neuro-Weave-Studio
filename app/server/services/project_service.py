@@ -10,6 +10,7 @@ from common.catalogs.loader import NodeCatalog, get_node_catalog
 from common.timestamps import utc_now
 from domain.enums import ValidationStatus
 from domain.graph import (
+    PROJECT_NAME_MAX_LENGTH,
     ModelGraph,
     ProjectCreate,
     ProjectDocument,
@@ -209,9 +210,11 @@ class ProjectService:
         source = self.get(project_id)
         if source is None:
             return None
+        suffix = " copy"
+        base_name = source.name[: PROJECT_NAME_MAX_LENGTH - len(suffix)].rstrip()
         return self.create(
             ProjectCreate(
-                name=payload.name or f"{source.name} copy",
+                name=payload.name or f"{base_name}{suffix}",
                 description=source.description,
                 execution_backend=source.execution_backend,
                 keras_enabled=source.keras_enabled,

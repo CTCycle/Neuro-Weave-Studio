@@ -9,8 +9,10 @@ import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path, PurePosixPath
+from typing import cast
 
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -228,6 +230,18 @@ async def log_api_request(
 
 
 ###############################################################################
+async def _request_validation_error(_request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, RequestValidationError)
+    # The rejected input is left out: it can be a whole graph or a non-finite number,
+    # which JSON cannot represent.
+    errors = cast(list[dict[str, object]], exc.errors())
+    return JSONResponse(
+        {"detail": [{key: error[key] for key in ("type", "loc", "msg")} for error in errors]},
+        status_code=422,
+    )
+
+
+###############################################################################
 def create_app(
     *,
     database_config_path: Path = DATABASE_CONFIG_PATH,
@@ -252,6 +266,7 @@ def create_app(
     # not attempt to upgrade separate deferred transactions at the same time.
     application.state.sqlite_write_lock = asyncio.Lock()
     application.middleware("http")(log_api_request)
+    application.add_exception_handler(RequestValidationError, _request_validation_error)
 
     application.include_router(health.router)
     application.include_router(metadata.router)
