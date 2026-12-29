@@ -7,6 +7,7 @@ import { Router, RouterLink } from '@angular/router'
 import { LucideBox, LucideFilePlus2, LucideFilter, LucideFolderOpen, LucideImport, LucideSearch, LucideTrash2 } from '@lucide/angular'
 import { ApiService } from '../../core/api/api.service'
 import { AppResourcesService } from '../../core/state/app-resources.service'
+import { BuilderTabsStore } from '../builder/state/builder-tabs.store'
 import type { ExecutionBackend, ProjectExportBundle, ProjectSummary } from '../../domain/types'
 import { executionBackendShortLabels } from '../../domain/types'
 import { CompilationStatusBadgeComponent, ValidationStatusBadgeComponent } from '../../shared/components/model-status-badge.component'
@@ -55,6 +56,7 @@ export class ModelCatalogPageComponent {
   @ViewChild('importInput') private importInput?: ElementRef<HTMLInputElement>
   readonly resources = inject(AppResourcesService)
   private readonly api = inject(ApiService)
+  private readonly builderTabs = inject(BuilderTabsStore)
   private readonly router = inject(Router)
   readonly query = signal('')
   readonly filter = signal<CatalogFilter>('all')
@@ -94,7 +96,7 @@ export class ModelCatalogPageComponent {
         projectId = imported.project.id
         if (imported.warnings.length) this.notice.set(imported.warnings.join(' '))
       } else {
-        const bundle = JSON.parse(await file.text()) as ProjectExportBundle
+        const bundle = this.parseBundle(await file.text())
         projectId = (await this.api.importProject(bundle)).id
       }
       await this.resources.refreshProjects()
@@ -103,6 +105,14 @@ export class ModelCatalogPageComponent {
       this.notice.set(`Import failed: ${reason instanceof Error ? reason.message : String(reason)}`)
     } finally {
       if (this.importInput) this.importInput.nativeElement.value = ''
+    }
+  }
+
+  private parseBundle(text: string): ProjectExportBundle {
+    try {
+      return JSON.parse(text) as ProjectExportBundle
+    } catch {
+      throw new Error('The file is not valid JSON. It may be incomplete or damaged. Choose a model file exported from NeuroWeave Studio.')
     }
   }
 
@@ -124,6 +134,7 @@ export class ModelCatalogPageComponent {
     this.deleteError.set(null)
     try {
       await this.api.deleteProject(project.id)
+      this.builderTabs.closeProject(project.id)
       await this.resources.refreshProjects()
       this.deleteTarget.set(null)
       this.notice.set(this.resources.hasError('projects') ? `Deleted “${project.name}”, but the catalog could not be refreshed. Use Retry catalog to reconcile the list.` : `Deleted “${project.name}”.`)

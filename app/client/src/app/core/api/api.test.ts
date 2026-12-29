@@ -22,6 +22,15 @@ describe('apiErrorMessage', () => {
   it('falls back when a server payload has no usable message', () => {
     expect(apiErrorMessage({ diagnostics: [{ code: 'unknown' }, null] }, 'fallback')).toBe('fallback')
   })
+
+  it('names the rejected fields of a request validation error and caps a long list', () => {
+    const missing = (field: string) => ({ type: 'missing', loc: ['body', 'graph', 'nodes', 0, field], msg: 'Field required' })
+    expect(apiErrorMessage([{ type: 'value_error', loc: ['body'], msg: "Value error, Connection 'e1' references missing node 'ghost'" }], 'fallback'))
+      .toBe("Connection 'e1' references missing node 'ghost'")
+    expect(apiErrorMessage(['a', 'b', 'c', 'd'].map(missing), 'fallback'))
+      .toBe('graph.nodes.0.a: Field required; graph.nodes.0.b: Field required; graph.nodes.0.c: Field required; and 1 more')
+    expect(apiErrorMessage([null], 'fallback')).toBe('fallback')
+  })
 })
 })
 
