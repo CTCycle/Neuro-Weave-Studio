@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from collections import Counter
 from contextlib import suppress
 from typing import Any, cast
@@ -234,20 +235,24 @@ def _shape_error_context(
     except ValueError:
         return None, fallback_parameter_id
 
-    nodes = {node.id: node for node in graph.nodes}
-    for index, node_id in enumerate(order):
-        prefix_ids = set(order[: index + 1])
+    def prefix_error(length: int) -> ShapeInferenceError | ValueError | None:
         try:
             infer_shapes(
-                _graph_subset(graph, prefix_ids), catalog, execution_backend, keras_enabled
+                _graph_subset(graph, set(order[:length])), catalog, execution_backend, keras_enabled
             )
-        except (ShapeInferenceError, ValueError) as prefix_error:
-            manifest = None
-            with suppress(KeyError, AttributeError):
-                manifest = catalog.get(
-                    nodes[node_id].definition_id, nodes[node_id].definition_version
-                )
-            return node_id, _shape_error_parameter_id(manifest, str(prefix_error))
+        except (ShapeInferenceError, ValueError) as exc:
+            return exc
+        return None
+
+    # A node depends only on its ancestors, so once a prefix fails every longer one does too.
+    length = bisect_left(range(len(order) + 1), True, key=lambda n: prefix_error(n) is not None)
+    node_error = prefix_error(length) if length <= len(order) else None
+    if node_error is not None:
+        node = next(node for node in graph.nodes if node.id == order[length - 1])
+        manifest = None
+        with suppress(KeyError, AttributeError):
+            manifest = catalog.get(node.definition_id, node.definition_version)
+        return node.id, _shape_error_parameter_id(manifest, str(node_error))
     return None, fallback_parameter_id
 
 

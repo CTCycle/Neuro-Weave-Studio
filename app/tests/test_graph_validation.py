@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from itertools import pairwise
 
 import pytest
 
@@ -998,6 +999,41 @@ def test_reshape_rejects_impossible_target_and_identifies_cause() -> None:
         diagnostic.details["reason"] == "target_shape is incompatible with the input element count"
     )
     assert "reshape" in diagnostic.message.lower()
+
+
+###############################################################################
+@pytest.mark.parametrize("position", range(5))
+def test_shape_error_names_the_first_failing_node(position: int) -> None:
+    names = [f"step{index}" for index in range(5)]
+    nodes = [
+        make_node(name, "layer.reshape", {"target_shape": [3]})
+        if index in {position, 4}
+        else make_node(name, "layer.dense", {"units": 4})
+        for index, name in enumerate(names)
+    ]
+    chain = ["input", *names, "output"]
+    graph = ModelGraph(
+        nodes=[
+            make_node("input", "input.tabular", {"shape": [4]}),
+            *nodes,
+            make_node("output", "output.regression"),
+        ],
+        edges=[
+            EdgeInstance(
+                id=f"e{index}",
+                source_node_id=source,
+                source_port_id="output",
+                target_node_id=target,
+                target_port_id="input",
+            )
+            for index, (source, target) in enumerate(pairwise(chain))
+        ],
+    )
+
+    result = ValidationService(get_node_catalog()).validate(graph, ExecutionBackend.PYTORCH, True)
+
+    diagnostic = next(item for item in result.diagnostics if item.code == "shape_inference_failed")
+    assert diagnostic.node_id == names[position]
 
 
 ###############################################################################
