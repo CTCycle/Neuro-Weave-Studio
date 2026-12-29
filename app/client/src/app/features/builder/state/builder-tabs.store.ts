@@ -74,6 +74,12 @@ export class BuilderTabsStore {
     if (this.activeTabId() === tabId) this.activeTabId.set(nextTabs[Math.max(0, index - 1)]?.id ?? nextTabs[index]?.id ?? null)
   }
 
+  /** Close the tab of a model that was deleted, so it cannot be reopened from stale state. */
+  closeProject(projectId: string): void {
+    const tab = this.tabs().find((item) => item.projectId === projectId)
+    if (tab) this.closeTab(tab.id)
+  }
+
   reset(): void {
     this.tabs.set([])
     this.activeTabId.set(null)

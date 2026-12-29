@@ -4,12 +4,14 @@
 import { Injectable, inject, signal } from '@angular/core'
 import { ApiService } from '../../core/api/api.service'
 import { AppResourcesService } from '../../core/state/app-resources.service'
+import { BuilderTabsStore } from '../builder/state/builder-tabs.store'
 import type { ProjectDocument } from '../../domain/types'
 
 @Injectable()
 export class ModelWorkspaceState {
   private readonly api = inject(ApiService)
   private readonly resources = inject(AppResourcesService)
+  private readonly builderTabs = inject(BuilderTabsStore)
   readonly project = signal<ProjectDocument | null>(null)
   readonly loading = signal(true)
   readonly error = signal<string | null>(null)
@@ -39,7 +41,7 @@ export class ModelWorkspaceState {
   async duplicate(): Promise<ProjectDocument> {
     const current = this.project()
     if (!current) throw new Error('Model is not loaded')
-    const next = await this.api.duplicateProject(current.id, `${current.name} copy`)
+    const next = await this.api.duplicateProject(current.id)
     await this.resources.refreshProjects()
     return next
   }
@@ -48,6 +50,7 @@ export class ModelWorkspaceState {
     const current = this.project()
     if (!current) throw new Error('Model is not loaded')
     await this.api.deleteProject(current.id)
+    this.builderTabs.closeProject(current.id)
     await this.resources.refreshProjects()
   }
 }

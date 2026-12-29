@@ -1,13 +1,14 @@
 // Copyright © 2026 Thomas Virdis
 // Licensed under the MIT License.
 
-import { Component, HostListener, computed, effect, inject, input, signal, untracked, viewChild, type ElementRef } from '@angular/core'
+import { Component, DestroyRef, HostListener, computed, effect, inject, input, signal, untracked, viewChild, type ElementRef } from '@angular/core'
 import { Router } from '@angular/router'
 import { LucideFileText, LucideHammer, LucideLayoutGrid, LucidePlay, LucidePlus, LucideRedo2, LucideSave, LucideUndo2, LucideX } from '@lucide/angular'
+import { ApiError } from '../../core/api/api-error'
 import { ApiService } from '../../core/api/api.service'
 import { AppResourcesService } from '../../core/state/app-resources.service'
 import { preferredBackend, preferredBackendForApi } from '../../core/state/runtime-selection'
-import type { ExecutionBackend, ExecutionBackendStatus, ProjectDocument, ValidationResult, ValidationState } from '../../domain/types'
+import type { ExecutionBackend, ExecutionBackendStatus, ModelGraph, ProjectDocument, ValidationResult, ValidationState } from '../../domain/types'
 import { executionBackendShortLabels } from '../../domain/types'
 import { sessionToGraph, type GraphEditorSession } from '../../domain/graph-mapper'
 import { GraphEditorStore } from './state/graph-editor.store'
@@ -61,6 +62,19 @@ function untitledTabInput(executionBackend: ExecutionBackend, kerasEnabled: bool
   }
 }
 
+interface SaveConflict {
+  tabId: string
+  projectId: string
+  deleted: boolean
+}
+
+const MODEL_NAME_MAX_LENGTH = 160
+
+function copyName(name: string): string {
+  const suffix = ' copy'
+  return `${name.slice(0, MODEL_NAME_MAX_LENGTH - suffix.length).trimEnd()}${suffix}`
+}
+
 type DraftMetadataPatch = Partial<Pick<BuilderTab, 'name' | 'description' | 'executionBackend' | 'kerasEnabled'>>
 
 @Component({
@@ -68,19 +82,21 @@ type DraftMetadataPatch = Partial<Pick<BuilderTab, 'name' | 'description' | 'exe
   standalone: true,
   imports: [LucideFileText, LucideHammer, LucideLayoutGrid, LucidePlay, LucidePlus, LucideRedo2, LucideSave, LucideUndo2, LucideX, ThemedSelectComponent, GraphCanvasComponent, NodeCatalogComponent, PropertiesInspectorComponent, ResizableValidationRegionComponent, ValidationPanelComponent, ModalGuardDirective],
   template: `
-    @if (!initialized() || !activeTab()) {
+    @if (openError(); as message) {
+      <section class="page-state panel" role="alert"><span class="eyebrow">MODEL BUILDER</span><h1>This model could not be opened</h1><p>{{ message }}</p><div class="dialog-actions"><button type="button" class="secondary" (click)="retryOpen()">Try again</button>@if (activeTab()) { <button type="button" class="secondary" (click)="returnToOpenTabs()">Return to open models</button> }<button type="button" class="primary" (click)="openModels()">Back to models</button></div></section>
+    } @else if (!initialized() || !activeTab()) {
       <section class="page-state panel"><span class="eyebrow">MODEL BUILDER</span><h1>{{ notice() || 'Loading authoring workspace…' }}</h1><p>Preparing the catalog, runtime profile, and isolated editor session.</p></section>
     } @else {
       <div class="builder-page" [class.is-full-canvas]="fullCanvas()">
         <section class="builder-toolbar panel">
           <div class="builder-toolbar-heading" [class.is-dirty]="dirty()"><span class="eyebrow">MODEL BUILDER</span><span class="builder-badge" aria-live="polite"><svg lucideHammer [size]="11"></svg><span>{{ busy() ? 'Saving…' : dirty() ? 'Drafting' : 'Saved' }}</span></span></div>
-          <div class="builder-identity"><input class="project-title" aria-label="Model name" [value]="name()" (input)="updateDraftMetadata({ name: $any($event.target).value })" placeholder="Untitled model" /><div class="description-control" #descriptionControl><button type="button" class="toolbar-description" [class.has-description]="description()" [attr.aria-expanded]="descriptionOpen()" aria-haspopup="dialog" (click)="toggleDescription()"><svg lucideFileText [size]="14"></svg><span>Description</span>@if (description()) { <i aria-hidden="true"></i> }</button>@if (descriptionOpen()) { <div class="description-popover" role="dialog" aria-label="Model description editor"><div class="description-popover-heading"><div><span class="eyebrow">MODEL METADATA</span><strong>Description</strong></div><button type="button" class="popover-close" (click)="cancelDescription()" aria-label="Close description editor"><svg lucideX [size]="14"></svg></button></div><textarea #descriptionInput [value]="descriptionDraft()" (input)="descriptionDraft.set($any($event.target).value)" maxlength="2000" placeholder="Describe the model purpose, inputs, or expected outputs." aria-label="Model description"></textarea><div class="description-popover-footer"><small>{{ descriptionDraft().length }}/2000</small><div><button type="button" class="secondary" (click)="cancelDescription()">Cancel</button>@if (description() || descriptionDraft()) { <button type="button" class="secondary danger-text" (click)="clearDescription()">Clear</button> }<button type="button" class="primary" (click)="saveDescription()">Save</button></div></div></div> }</div></div>
+          <div class="builder-identity"><input class="project-title" aria-label="Model name" maxlength="160" [value]="name()" (input)="updateDraftMetadata({ name: $any($event.target).value })" placeholder="Untitled model" /><div class="description-control" #descriptionControl><button type="button" class="toolbar-description" [class.has-description]="description()" [attr.aria-expanded]="descriptionOpen()" aria-haspopup="dialog" (click)="toggleDescription()"><svg lucideFileText [size]="14"></svg><span>Description</span>@if (description()) { <i aria-hidden="true"></i> }</button>@if (descriptionOpen()) { <div class="description-popover" role="dialog" aria-label="Model description editor"><div class="description-popover-heading"><div><span class="eyebrow">MODEL METADATA</span><strong>Description</strong></div><button type="button" class="popover-close" (click)="cancelDescription()" aria-label="Close description editor"><svg lucideX [size]="14"></svg></button></div><textarea #descriptionInput [value]="descriptionDraft()" (input)="descriptionDraft.set($any($event.target).value)" maxlength="2000" placeholder="Describe the model purpose, inputs, or expected outputs." aria-label="Model description"></textarea><div class="description-popover-footer"><small>{{ descriptionDraft().length }}/2000</small><div><button type="button" class="secondary" (click)="cancelDescription()">Cancel</button>@if (description() || descriptionDraft()) { <button type="button" class="secondary danger-text" (click)="clearDescription()">Clear</button> }<button type="button" class="primary" (click)="saveDescription()">Save</button></div></div></div> }</div></div>
           <div class="builder-target"><span>Backend</span><nw-themed-select ariaLabel="Execution backend" [options]="backendSelectOptions" [value]="backend()" (valueChange)="selectBackend($event)"></nw-themed-select></div><label class="toolbar-toggle" title="Optional Keras API layer over the selected native backend."><span>Enable Keras</span><input type="checkbox" aria-label="Enable Keras" [checked]="kerasEnabled()" (change)="updateDraftMetadata({ kerasEnabled: $any($event.target).checked })" /><strong>{{ kerasEnabled() ? 'On' : 'Off' }}</strong></label>
           <div class="builder-history"><button type="button" title="Undo" aria-label="Undo" (click)="store.undo()" [disabled]="!store.canUndo()"><svg lucideUndo2 [size]="14"></svg></button><button type="button" title="Redo" aria-label="Redo" (click)="store.redo()" [disabled]="!store.canRedo()"><svg lucideRedo2 [size]="14"></svg></button></div><div class="builder-actions"><button class="secondary" type="button" aria-label="Validate" (click)="validate()" [disabled]="busy() || validationBusy() || hasInvalidParameters()"><svg lucideLayoutGrid [size]="14"></svg><span class="action-label">{{ validationBusy() ? 'Checking…' : 'Validate' }}</span></button><button class="primary" type="button" aria-label="Save model" (click)="save()" [disabled]="busy() || hasInvalidParameters()"><svg lucideSave [size]="14"></svg><span class="action-label">{{ busy() ? 'Saving…' : 'Save model' }}</span></button>@if (activeTab()?.projectId) { <button class="secondary" type="button" aria-label="Open workspace" (click)="openWorkspace()" [disabled]="busy()"><svg lucidePlay [size]="14"></svg><span class="action-label">Open workspace</span></button> }</div>
         </section>
         <div class="builder-mobile-actions" aria-label="Builder panels"><button #catalogToggle type="button" [class.active]="mobilePanel() === 'catalog'" [attr.aria-expanded]="mobilePanel() === 'catalog'" aria-controls="builder-catalog-drawer" (click)="togglePanel('catalog')">Catalog</button><button #inspectorToggle type="button" [class.active]="mobilePanel() === 'inspector'" [attr.aria-expanded]="mobilePanel() === 'inspector'" aria-controls="builder-inspector-drawer" (click)="togglePanel('inspector')">Inspector</button></div>
         <div class="builder-workspace-grid"><div id="builder-catalog-drawer" class="drawer-slot builder-catalog" [nwModalGuard]="mobilePanel() === 'catalog'" [class.is-open]="mobilePanel() === 'catalog'" (click)="closeMobilePanel()"><nw-node-catalog [executionBackend]="backend()" [kerasEnabled]="kerasEnabled()" [mobileOpen]="mobilePanel() === 'catalog'" (close)="closeMobilePanel()"></nw-node-catalog></div><section id="builder-editor-workspace" class="builder-center-workspace"><nav class="model-tab-bar panel" aria-label="Open models"><div class="model-tab-list" role="tablist" aria-label="Model editor tabs">@for (tab of tabs(); track tab.id) { <div class="model-tab" [class.active]="tab.id === activeTabId()"><button type="button" role="tab" class="model-tab-select" [attr.aria-selected]="tab.id === activeTabId()" title="Open {{ tab.name || 'Untitled model' }}" (click)="switchTab(tab.id)"><span class="model-tab-status" [class.dirty]="tab.dirty">{{ tab.dirty ? '●' : '○' }}</span><span class="model-tab-name">{{ tab.name || 'Untitled model' }}</span><small>{{ tab.projectId ? 'r' + tab.revision : 'draft' }}</small></button><button type="button" class="model-tab-close" [attr.aria-label]="'Close ' + (tab.name || 'Untitled model')" (click)="requestCloseTab(tab.id)"><svg lucideX [size]="14"></svg></button></div> }</div><button type="button" class="model-tab-new" [disabled]="!canOpenTab()" [attr.aria-label]="canOpenTab() ? 'New model' : 'Maximum of eight model tabs open'" (click)="openNewTab()"><svg lucidePlus [size]="15"></svg><span class="action-label">New model</span></button></nav><nw-graph-canvas [modelName]="name()" [dirty]="dirty()" [busy]="busy()" [executionBackend]="backend()" [kerasEnabled]="kerasEnabled()" [validation]="validation()" [fullCanvas]="fullCanvas()" [inspectionProjectId]="activeTab()?.projectId ?? null" [inspectionRevision]="projectRevision()" [inspectionEnabled]="inspectionEnabled()" [inspectionDisabledReason]="inspectionDisabledReason()" (enterFocus)="fullCanvas.set(true)" (exitFocus)="fullCanvas.set(false)" (save)="save()" (resetRequested)="requestResetCanvas()"></nw-graph-canvas><nw-resizable-validation-region [expanded]="validationExpanded()" [height]="validationHeight()" (heightChange)="updateActiveTab({ validationHeight: $event })"><nw-validation-panel [result]="validation()" [state]="validationState()" [expanded]="validationExpanded()" (expandedChange)="updateActiveTab({ validationExpanded: $event })"></nw-validation-panel></nw-resizable-validation-region></section><div id="builder-inspector-drawer" class="drawer-slot builder-inspector" [nwModalGuard]="mobilePanel() === 'inspector'" [class.is-open]="mobilePanel() === 'inspector'" (click)="closeMobilePanel()"><nw-properties-inspector [executionBackend]="backend()" [kerasEnabled]="kerasEnabled()" [mobileOpen]="mobilePanel() === 'inspector'" (close)="closeMobilePanel()"></nw-properties-inspector></div></div>
-        @if (leaveNavigation()) { <div class="dialog-backdrop" nwModalGuard><section class="confirm-dialog panel" role="dialog" aria-modal="true" aria-labelledby="leave-builder-title"><span class="eyebrow">UNSAVED CHANGES</span><h2 id="leave-builder-title">Leave the Model Builder?</h2><p>{{ dirtyTabCount() === 1 ? 'One model tab has unsaved changes.' : dirtyTabCount() + ' model tabs have unsaved changes.' }} Leave and discard them?</p><div class="dialog-actions"><button type="button" class="secondary" (click)="stayOnBuilder()">Stay</button><button type="button" class="primary" (click)="discardAndLeave()">Discard changes</button></div></section></div> } @if (pendingCloseTabId()) { <div class="dialog-backdrop" nwModalGuard><section class="confirm-dialog panel" role="dialog" aria-modal="true" aria-labelledby="close-tab-title"><span class="eyebrow">UNSAVED TAB</span><h2 id="close-tab-title">Close this model tab?</h2><p>Its architecture edits have not been saved. Close and discard them?</p><div class="dialog-actions"><button type="button" class="secondary" (click)="pendingCloseTabId.set(null)">Keep tab</button><button type="button" class="primary" (click)="confirmCloseTab()">Close tab</button></div></section></div> } @if (resetCanvasOpen()) { <div class="dialog-backdrop" nwModalGuard><section class="confirm-dialog panel" role="dialog" aria-modal="true" aria-labelledby="reset-canvas-title"><span class="eyebrow">DESTRUCTIVE ACTION</span><h2 id="reset-canvas-title">Reset this canvas?</h2><p>All nodes and connections will be removed from the current workflow. This cannot be undone after the draft is discarded.</p><div class="dialog-actions"><button type="button" class="secondary" (click)="resetCanvasOpen.set(false)">Cancel</button><button type="button" class="primary danger-button" (click)="confirmResetCanvas()">Reset canvas</button></div></section></div> } @if (notice()) { <button class="notice builder-notice" type="button" (click)="notice.set(null)">{{ notice() }}</button> }
+        @if (leaveNavigation()) { <div class="dialog-backdrop" nwModalGuard><section class="confirm-dialog panel" role="dialog" aria-modal="true" aria-labelledby="leave-builder-title"><span class="eyebrow">UNSAVED CHANGES</span><h2 id="leave-builder-title">Leave the Model Builder?</h2><p>{{ dirtyTabCount() === 1 ? 'One model tab has unsaved changes.' : dirtyTabCount() + ' model tabs have unsaved changes.' }} Leave and discard them?</p><div class="dialog-actions"><button type="button" class="secondary" (click)="stayOnBuilder()">Stay</button><button type="button" class="primary" (click)="discardAndLeave()">Discard changes</button></div></section></div> } @if (pendingCloseTabId()) { <div class="dialog-backdrop" nwModalGuard><section class="confirm-dialog panel" role="dialog" aria-modal="true" aria-labelledby="close-tab-title"><span class="eyebrow">UNSAVED TAB</span><h2 id="close-tab-title">Close this model tab?</h2><p>Its architecture edits have not been saved. Close and discard them?</p><div class="dialog-actions"><button type="button" class="secondary" (click)="pendingCloseTabId.set(null)">Keep tab</button><button type="button" class="primary" (click)="confirmCloseTab()">Close tab</button></div></section></div> } @if (saveConflict(); as conflict) { <div class="dialog-backdrop" nwModalGuard><section class="confirm-dialog panel" role="dialog" aria-modal="true" aria-labelledby="save-conflict-title" [attr.aria-busy]="busy()"><span class="eyebrow">SAVE BLOCKED</span><h2 id="save-conflict-title">{{ conflict.deleted ? 'This model was deleted' : 'A newer version was saved elsewhere' }}</h2><p>{{ conflict.deleted ? 'The saved model no longer exists. Your draft is still here. Save it as a new model to keep it.' : 'Saving now would overwrite changes made in another window. Your draft is still here. Save it as a new model, or discard it and load the saved version.' }}</p><div class="dialog-actions"><button type="button" class="secondary" (click)="saveConflict.set(null)" [disabled]="busy()">Keep editing</button>@if (!conflict.deleted) { <button type="button" class="secondary" (click)="reloadSavedVersion()" [disabled]="busy()">Discard draft and reload</button> }<button type="button" class="primary" (click)="saveConflictAsNewModel()" [disabled]="busy()">Save as new model</button></div></section></div> } @if (resetCanvasOpen()) { <div class="dialog-backdrop" nwModalGuard><section class="confirm-dialog panel" role="dialog" aria-modal="true" aria-labelledby="reset-canvas-title"><span class="eyebrow">DESTRUCTIVE ACTION</span><h2 id="reset-canvas-title">Reset this canvas?</h2><p>All nodes and connections will be removed from the current workflow. This cannot be undone after the draft is discarded.</p><div class="dialog-actions"><button type="button" class="secondary" (click)="resetCanvasOpen.set(false)">Cancel</button><button type="button" class="primary danger-button" (click)="confirmResetCanvas()">Reset canvas</button></div></section></div> } @if (notice()) { <button class="notice builder-notice" type="button" (click)="notice.set(null)">{{ notice() }}</button> }
       </div>
     }
   `,
@@ -114,6 +130,8 @@ export class ModelBuilderPageComponent {
   readonly mobilePanel = signal<'catalog' | 'inspector' | null>(null)
   readonly fullCanvas = signal(false)
   readonly initialized = signal(false)
+  readonly openError = signal<string | null>(null)
+  readonly saveConflict = signal<SaveConflict | null>(null)
   readonly leaveNavigation = signal<string | null>(null)
   readonly pendingCloseTabId = signal<string | null>(null)
   readonly resetCanvasOpen = signal(false)
@@ -137,12 +155,14 @@ export class ModelBuilderPageComponent {
   private validationRequest = 0
   private validationTimer: ReturnType<typeof setTimeout> | null = null
   private restoringTab = false
+  private destroyed = false
   private readonly descriptionControl = viewChild<ElementRef<HTMLElement>>('descriptionControl')
   private readonly catalogToggle = viewChild<ElementRef<HTMLButtonElement>>('catalogToggle')
   private readonly inspectorToggle = viewChild<ElementRef<HTMLButtonElement>>('inspectorToggle')
   private readonly propertiesInspector = viewChild(PropertiesInspectorComponent)
 
   constructor() {
+    inject(DestroyRef).onDestroy(() => { this.destroyed = true; this.clearValidationTimer() })
     void this.resources.loadCatalog()
     void this.resources.loadRuntimeMetadata()
     effect(() => {
@@ -189,6 +209,8 @@ export class ModelBuilderPageComponent {
 
   private async initialize(modelId: string | undefined, sequence: number): Promise<void> {
     this.initialized.set(false)
+    this.openError.set(null)
+    this.saveConflict.set(null)
     this.notice.set(null)
     const existing = modelId
       ? this.tabsStore.tabs().find((tab) => tab.projectId === modelId)
@@ -205,8 +227,7 @@ export class ModelBuilderPageComponent {
     if (!modelId) {
       const runtime = preferredBuilderRuntime(this.resources.backendStatuses())
       if (!runtime.backend) {
-        this.notice.set('No operational execution backend is available for a new model.')
-        this.initialized.set(true)
+        this.openError.set('No operational execution backend is available for a new model.')
         return
       }
       this.store.reset()
@@ -222,6 +243,7 @@ export class ModelBuilderPageComponent {
       if (existing && shouldReuseProjectTab(existing, project.current_revision)) {
         this.restoreTab(existing)
         this.tabsStore.focusTab(existing.id)
+        this.initialized.set(true)
         return
       }
       this.store.replaceGraph(project)
@@ -231,11 +253,23 @@ export class ModelBuilderPageComponent {
         ? (this.tabsStore.updateTab(existing.id, nextTab), existing.id)
         : this.tabsStore.openTab(nextTab)
       this.restoreTab(this.tabsStore.tabs().find((tab) => tab.id === tabId) as BuilderTab)
+      this.initialized.set(true)
     } catch (reason) {
-      if (sequence === this.loadSequence) this.notice.set(`Unable to open model: ${reason instanceof Error ? reason.message : String(reason)}`)
-    } finally {
-      if (sequence === this.loadSequence) this.initialized.set(true)
+      if (sequence !== this.loadSequence) return
+      // Leave the page uninitialized so another open tab is neither shown nor overwritten in its place.
+      if (existing && reason instanceof ApiError && reason.status === 404) this.tabsStore.closeTab(existing.id)
+      this.openError.set(reason instanceof Error ? reason.message : String(reason))
     }
+  }
+
+  retryOpen(): void { void this.initialize(this.modelId(), ++this.loadSequence) }
+  openModels(): void { void this.router.navigateByUrl('/models') }
+  returnToOpenTabs(): void {
+    const tab = this.activeTab()
+    if (!tab) return
+    this.openError.set(null)
+    this.showTab(tab)
+    this.initialized.set(true)
   }
 
   private restoreTab(tab: BuilderTab): void {
@@ -314,11 +348,14 @@ export class ModelBuilderPageComponent {
     if (tabId === this.activeTabId()) return
     this.syncActiveTab()
     const target = this.tabsStore.tabs().find((tab) => tab.id === tabId)
-    if (!target) return
-    this.restoreTab(target)
-    this.tabsStore.focusTab(tabId)
-    this.initializedKey = target.projectId ? `project:${target.projectId}` : 'new'
-    const nextPath = target.projectId ? `/builder/${target.projectId}` : '/builder'
+    if (target) this.showTab(target)
+  }
+
+  private showTab(tab: BuilderTab): void {
+    this.restoreTab(tab)
+    this.tabsStore.focusTab(tab.id)
+    this.initializedKey = tab.projectId ? `project:${tab.projectId}` : 'new'
+    const nextPath = tab.projectId ? `/builder/${tab.projectId}` : '/builder'
     if (this.router.url !== nextPath) void this.router.navigateByUrl(nextPath, { replaceUrl: true })
   }
 
@@ -368,10 +405,8 @@ export class ModelBuilderPageComponent {
     this.tabsStore.closeTab(tabId)
     if (!wasActive) return
     const next = this.tabsStore.tabs().find((tab) => tab.id === this.activeTabId())
-    if (!next) { this.openNewTab(); return }
-    this.restoreTab(next)
-    const nextPath = next.projectId ? `/builder/${next.projectId}` : '/builder'
-    if (this.router.url !== nextPath) void this.router.navigateByUrl(nextPath, { replaceUrl: true })
+    if (next) this.showTab(next)
+    else this.openNewTab()
   }
 
   private clearValidationTimer(): void {
@@ -439,22 +474,80 @@ export class ModelBuilderPageComponent {
     }
   }
 
-  async save(): Promise<void> {
-    const tab = this.activeTab(); if (!tab) return
+  async save(options: { asNew?: string } = {}): Promise<void> {
+    if (this.busy()) return
+    this.syncActiveTab()
+    const tab = this.activeTab()
+    if (!tab) return
     if (this.hasInvalidParameters()) { this.notice.set('Fix invalid parameter values before saving the model.'); return }
-    if (tab.projectId && !tab.dirty) { this.notice.set('No changes to save.'); return }
+    const projectId = options.asNew === undefined ? tab.projectId : null
+    if (projectId && !tab.dirty) { this.notice.set('No changes to save.'); return }
+    const graph = sessionToGraph(tab.graph)
+    const payload = { name: (options.asNew ?? tab.name).trim() || 'Untitled model', description: tab.description, execution_backend: tab.executionBackend, keras_enabled: tab.kerasEnabled, graph }
     this.busy.set(true)
     try {
-      const graph = this.store.toGraph()
-      const payload = { name: this.name().trim() || 'Untitled model', description: this.description(), execution_backend: this.backend(), keras_enabled: this.kerasEnabled(), graph }
-      const project = tab.projectId ? await this.api.updateProject(tab.projectId, { ...payload, expected_revision: tab.revision }) : await this.api.createProject(payload)
-      const session = this.store.captureEditorSession()
-      this.tabsStore.updateTab(tab.id, { projectId: project.id, name: project.name, description: project.description, executionBackend: project.execution_backend, kerasEnabled: project.keras_enabled, revision: project.current_revision, graph: session, savedBaseline: draftSnapshot(project.name, project.description, project.execution_backend, project.keras_enabled, graph), dirty: false })
-      this.name.set(project.name); this.description.set(project.description); this.backend.set(project.execution_backend); this.kerasEnabled.set(project.keras_enabled); this.projectRevision.set(project.current_revision)
+      const project = projectId ? await this.api.updateProject(projectId, { ...payload, expected_revision: tab.revision }) : await this.api.createProject(payload)
+      this.saveConflict.set(null)
+      const { active, dirty } = this.recordSaved(tab, project, graph)
       await this.resources.refreshProjects()
-      this.notice.set(`Saved revision ${project.current_revision}. Open the model workspace to compile or run functional validation.`)
-      if (!tab.projectId) { this.initializedKey = `project:${project.id}`; await this.router.navigate(['/builder', project.id], { replaceUrl: true }) }
-    } catch (reason) { this.notice.set(`Save failed: ${reason instanceof Error ? reason.message : String(reason)}`) } finally { this.busy.set(false) }
+      const saved = `Saved revision ${project.current_revision}.`
+      if (!active) this.notice.set(`${project.name}: ${saved}`)
+      else this.notice.set(dirty ? `${saved} Changes made while saving are not saved yet.` : `${saved} Open the model workspace to compile or run functional validation.`)
+      if (!projectId && this.isShowing(tab.id)) {
+        this.initializedKey = `project:${project.id}`
+        await this.router.navigate(['/builder', project.id], { replaceUrl: true })
+      }
+    } catch (reason) {
+      if (projectId && reason instanceof ApiError && (reason.status === 409 || reason.status === 404)) {
+        if (this.isShowing(tab.id)) this.saveConflict.set({ tabId: tab.id, projectId, deleted: reason.status === 404 })
+        this.notice.set(`${tab.name} was not saved: ${reason.message}`)
+      } else {
+        this.notice.set(`Save failed: ${reason instanceof Error ? reason.message : String(reason)}`)
+      }
+    } finally { this.busy.set(false) }
+  }
+
+  /** Apply a completed save to the tab it was started from, keeping any edits made while the request was running. */
+  private recordSaved(sent: BuilderTab, project: ProjectDocument, graph: ModelGraph): { active: boolean; dirty: boolean } {
+    const active = this.isShowing(sent.id)
+    if (active) this.syncActiveTab()
+    const latest = this.tabsStore.tabs().find((tab) => tab.id === sent.id)
+    if (!latest) return { active, dirty: false }
+    const name = latest.name === sent.name ? project.name : latest.name
+    const savedBaseline = draftSnapshot(project.name, project.description, project.execution_backend, project.keras_enabled, graph)
+    const dirty = savedBaseline !== draftSnapshot(name, latest.description, latest.executionBackend, latest.kerasEnabled, sessionToGraph(latest.graph))
+    this.tabsStore.updateTab(sent.id, { projectId: project.id, revision: project.current_revision, name, savedBaseline, dirty })
+    if (active) {
+      this.name.set(name)
+      this.projectRevision.set(project.current_revision)
+    }
+    return { active, dirty }
+  }
+
+  private isShowing(tabId: string): boolean { return !this.destroyed && this.activeTabId() === tabId }
+
+  saveConflictAsNewModel(): void {
+    const conflict = this.saveConflict()
+    if (!conflict || !this.isShowing(conflict.tabId)) return
+    const name = this.name().trim() || 'Untitled model'
+    void this.save({ asNew: conflict.deleted ? name : copyName(name) })
+  }
+
+  async reloadSavedVersion(): Promise<void> {
+    const conflict = this.saveConflict()
+    if (!conflict || this.busy()) return
+    this.busy.set(true)
+    try {
+      const project = await this.api.getProject(conflict.projectId)
+      if (!this.isShowing(conflict.tabId)) return
+      this.store.replaceGraph(project)
+      this.tabsStore.updateTab(conflict.tabId, { ...projectTabInput(project, this.store.captureEditorSession()), dirty: false })
+      this.restoreTab(this.tabsStore.tabs().find((tab) => tab.id === conflict.tabId) as BuilderTab)
+      this.saveConflict.set(null)
+      this.notice.set(`Loaded saved revision ${project.current_revision}.`)
+    } catch (reason) {
+      this.notice.set(`Reload failed: ${reason instanceof Error ? reason.message : String(reason)}`)
+    } finally { this.busy.set(false) }
   }
 
   openWorkspace(): void { const id = this.activeTab()?.projectId; if (id) void this.router.navigate(['/models', id]) }
@@ -483,5 +576,5 @@ export class ModelBuilderPageComponent {
   closeDescriptionOnOutsideClick(event: PointerEvent): void { const control = this.descriptionControl()?.nativeElement; if (this.descriptionOpen() && control && event.target instanceof Node && !control.contains(event.target)) this.cancelDescription() }
 
   @HostListener('document:keydown', ['$event'])
-  closeOnEscape(event: KeyboardEvent): void { if (event.key !== 'Escape') return; if (this.resetCanvasOpen()) { event.preventDefault(); this.resetCanvasOpen.set(false); return } if (this.descriptionOpen()) { event.preventDefault(); this.cancelDescription(); return } if (this.mobilePanel()) { event.preventDefault(); this.closeMobilePanel(); return } if (this.fullCanvas()) { event.preventDefault(); this.fullCanvas.set(false) } }
+  closeOnEscape(event: KeyboardEvent): void { if (event.key !== 'Escape') return; if (this.saveConflict()) { event.preventDefault(); if (!this.busy()) this.saveConflict.set(null); return } if (this.resetCanvasOpen()) { event.preventDefault(); this.resetCanvasOpen.set(false); return } if (this.descriptionOpen()) { event.preventDefault(); this.cancelDescription(); return } if (this.mobilePanel()) { event.preventDefault(); this.closeMobilePanel(); return } if (this.fullCanvas()) { event.preventDefault(); this.fullCanvas.set(false) } }
 }
