@@ -473,6 +473,30 @@ describe('neutral graph editor store', () => {
     expect(store.past()).toHaveLength(1)
   })
 
+  it('clears the canvas as one undoable edit that keeps model and export settings', () => {
+    store = new GraphEditorStore()
+    const exportSettings = { include_comments: false, include_shape_assertions: false, preferred_binary_format: 'keras' as const }
+    const modelConfiguration = emptyModelConfiguration()
+    modelConfiguration.keras.compilation.optimizer = { id: 'sgd', parameters: {} }
+    store.restoreEditorSession({
+      outputBindings: [], modelConfiguration, futureTrainingConfiguration: {}, selectedNodeId: null, selectedEdgeId: null, copiedNodes: [], past: [], future: [],
+      nodes: [node('source'), node('target')],
+      edges: [{ id: 'source-target', source: 'source', sourceHandle: 'output', target: 'target', targetHandle: 'input', type: 'bezier' }],
+      exportSettings,
+    })
+    const before = store.toGraph()
+
+    store.clearCanvas()
+
+    expect(store.toGraph()).toMatchObject({ nodes: [], edges: [] })
+    expect(store.exportSettings()).toEqual(exportSettings)
+    expect(store.modelConfiguration()).toEqual(modelConfiguration)
+
+    store.undo()
+
+    expect(store.toGraph()).toEqual(before)
+  })
+
   it('deletes a selected edge without deleting its endpoint nodes', () => {
     store = new GraphEditorStore()
     store.restoreEditorSession({

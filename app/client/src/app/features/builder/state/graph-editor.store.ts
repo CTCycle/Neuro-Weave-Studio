@@ -526,6 +526,17 @@ export class GraphEditorStore {
     this.invalidateDerivedState()
   }
 
+  /** Removes the architecture as one undoable edit; model and export settings stay. */
+  clearCanvas(): void {
+    this.checkpoint()
+    this.nodes.set([])
+    this.edges.set([])
+    this.outputBindings.set([])
+    this.selectedNodeId.set(null)
+    this.selectedEdgeId.set(null)
+    this.invalidateDerivedState()
+  }
+
   reset(): void {
     this.nodes.set([])
     this.edges.set([])

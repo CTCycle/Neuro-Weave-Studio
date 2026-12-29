@@ -179,6 +179,23 @@ test('builds a multilayer perceptron entirely through the interface', async ({ p
     await page.getByRole('button', { name: 'Undo', exact: true }).click()
     await expect(nodes(page)).toHaveCount(4)
     await expect(connections(page)).toHaveCount(3)
+    await page.locator('.canvas-shell').click({ button: 'right', position: { x: 20, y: 120 } })
+    await page.getByRole('menuitem', { name: 'Reset canvas' }).click()
+    await page.getByRole('dialog', { name: 'Reset this canvas?' }).getByRole('button', { name: 'Reset canvas' }).click()
+    await expect(nodes(page)).toHaveCount(0)
+    await page.getByRole('button', { name: 'Undo', exact: true }).click()
+    await expect(nodes(page)).toHaveCount(4)
+    await expect(connections(page)).toHaveCount(3)
+
+    // Escape answers the unsaved-changes prompts with the safe choice.
+    await page.getByRole('link', { name: 'Models', exact: true }).click()
+    await expect(page.getByRole('dialog', { name: 'Leave the Model Builder?' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: `Close ${name}` }).click()
+    await expect(page.getByRole('dialog', { name: 'Close this model tab?' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(nodes(page)).toHaveCount(4)
 
     const saved = await save(page, 'POST')
     created.add(saved.id)
@@ -269,7 +286,7 @@ test('explains invalid architectures on the affected node and accepts the repair
     result: { definition: 'output.regression', from: ['after'] },
     loop: { definition: 'layer.dense', parameters: { units: 8 }, from: ['sum'] },
   })
-  const selected = page.getByRole('complementary', { name: 'Properties inspector' }).getByRole('heading', { level: 2 })
+  const selected = (label: string) => page.getByRole('complementary', { name: 'Properties inspector' }).getByRole('heading', { name: label, level: 2, exact: true })
   const finding = (text: RegExp) => page.locator('.diagnostic.error').filter({ hasText: text }).first()
   try {
     await openBuilder(page, project)
@@ -278,7 +295,7 @@ test('explains invalid architectures on the affected node and accepts the repair
     await page.locator('.validation-summary').click()
 
     await finding(/Node after/).click()
-    await expect(selected).toHaveText('after')
+    await expect(selected('after')).toBeVisible()
     await mkdir(evidenceDir, { recursive: true })
     await page.screenshot({ path: path.join(evidenceDir, 'invalid-architecture.png') })
 
@@ -286,7 +303,7 @@ test('explains invalid architectures on the affected node and accepts the repair
     await connect(page, 'features', 'after')
     await expect(connections(page)).toHaveCount(project.graph.edges.length + 1)
     await finding(/Shape inference failed for 'sum'/).click()
-    await expect(selected).toHaveText('sum')
+    await expect(selected('sum')).toBeVisible()
     await node(page, 'second').locator('.nw-flow-node').click()
     await parameter(page, 'Units').fill('8')
     await expect(validationState(page)).toHaveAttribute('data-validation-state', 'ready')
