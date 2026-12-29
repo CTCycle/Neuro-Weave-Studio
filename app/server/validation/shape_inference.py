@@ -792,6 +792,26 @@ def _operation_shape(
             shape=[value for index, value in enumerate(source.shape) if index != axis],
             dtype=source.dtype,
         )
+    if behavior == "take_along_axis":
+        if len(input_specs) != 2:
+            raise ShapeInferenceError("Gather requires an input and an indices tensor")
+        indices = input_specs[1]
+        if indices.dtype not in {DataType.INT32, DataType.INT64}:
+            raise ShapeInferenceError("The indices input must be int32 or int64; add a Cast node")
+        if indices.rank != source.rank:
+            raise ShapeInferenceError("Gather inputs must have the same rank")
+        axis = _normalize_axis(_int_parameter(parameters, "axis", -1), source.rank)
+        if axis == 0:
+            raise ShapeInferenceError("Gather cannot select along the batch axis")
+        shape = []
+        for position, (size, count) in enumerate(zip(source.shape, indices.shape, strict=True)):
+            if position == axis:
+                shape.append(count)
+                continue
+            if isinstance(size, int) and isinstance(count, int) and size != count:
+                raise ShapeInferenceError("Gather inputs may differ in size only on the axis")
+            shape.append(size if isinstance(size, int) else count)
+        return TensorSpec(shape=shape, dtype=source.dtype)
     if behavior == "select":
         if len(input_specs) != 3:
             raise ShapeInferenceError("Select requires a condition and two value inputs")

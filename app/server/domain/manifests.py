@@ -48,6 +48,7 @@ OperationShapeBehavior = Literal[
     "matmul",
     "take",
     "select",
+    "take_along_axis",
     "expression",
 ]
 OperationOutputDtype = Literal["same", "bool", "int64", "parameter"]

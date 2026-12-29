@@ -128,12 +128,12 @@ def test_catalog_adapter_audit_keeps_mapping_counts_separate_from_execution_proo
 
     assert report["evidence_basis"] == "declarative_catalog_and_registered_emitters_only"
     assert report["execution_proof"] is False
-    assert report["active_manifest_count"] == 135
+    assert report["active_manifest_count"] == 136
     for backend in ("keras", "tensorflow", "pytorch", "jax"):
         backend_report = report["backends"][backend]
-        assert backend_report["active_manifests"] == 135
+        assert backend_report["active_manifests"] == 136
         assert backend_report["catalog_mapping_counts"] == {
-            "verified": 135,
+            "verified": 136,
             "unsupported": 0,
             "unverified": 0,
             "missing": 0,
@@ -157,7 +157,7 @@ def test_catalog_adapter_audit_keeps_mapping_counts_separate_from_execution_proo
 def test_catalog_contract_is_unique_and_round_trips() -> None:
     catalog = get_node_catalog()
 
-    assert len(catalog.manifests) == 135
+    assert len(catalog.manifests) == 136
     for manifest in catalog.manifests:
         assert len({port.id for port in manifest.inputs}) == len(manifest.inputs)
         assert len({port.id for port in manifest.outputs}) == len(manifest.outputs)

@@ -28,6 +28,7 @@ Case = tuple[str, dict[str, Any], list[list[int]]]
 # Input dtypes of nodes that do not take float32 on every port.
 INPUT_DTYPES = {
     "layer.embedding": ["int64"],
+    "math.take_along_axis": ["float32", "int32"],
     "math.where": ["bool", "float32", "float32"],
 }
 
@@ -59,6 +60,11 @@ def _inputs(definition_id: str, shapes: list[list[int]]) -> list[np.ndarray]:
     generator = np.random.default_rng(7)
     if definition_id == "layer.embedding":
         return [generator.integers(0, 10, (2, *shape)) for shape in shapes]
+    if definition_id == "math.take_along_axis":
+        return [
+            generator.normal(size=(2, *shapes[0])).astype("float32"),
+            generator.integers(-2, 2, (2, *shapes[1])).astype("int32"),
+        ]
     if definition_id == "math.where":
         condition, when_true, when_false = (generator.normal(size=(2, *s)) for s in shapes)
         # Multiplying by a mask would turn an unselected infinity into NaN.
@@ -419,6 +425,18 @@ OPERATION_CASES: list[tuple[str, dict[str, Any], list[list[int]], Callable[..., 
     ("math.squeeze", LAST, [[3, 1]], lambda x: x[..., 0]),
     ("math.take", {"index": -1, "axis": 1}, ONE, lambda x: x[:, -1]),
     ("math.where", {}, THREE, np.where),
+    (
+        "math.take_along_axis",
+        {"axis": 1},
+        [[3, 4], [2, 4]],
+        lambda x, y: np.take_along_axis(x, y, 1),
+    ),
+    (
+        "math.take_along_axis",
+        {"axis": -1},
+        [[3, 4], [3, 5]],
+        lambda x, y: np.take_along_axis(x, y, -1),
+    ),
     ("math.tile", {"multiples": [1, 2, 3]}, ONE, lambda x: np.tile(x, (1, 2, 3))),
     ("math.transpose", {"axes": [0, 2, 1]}, ONE, lambda x: x.transpose(0, 2, 1)),
     ("math.slice", {"expression": "x[:, 1:, ::2]"}, ONE, lambda x: x[:, 1:, ::2]),
@@ -641,6 +659,29 @@ def test_select_rejects_mismatched_inputs(
 
     assert not result.valid
     assert any(message in item.message for item in result.diagnostics)
+
+
+###############################################################################
+@pytest.mark.parametrize(
+    ("axis", "index_dtype", "shapes", "message"),
+    [
+        (-1, "float32", [[3, 4], [3, 1]], "int32 or int64"),
+        (-1, "int32", [[3, 4], [1]], "same rank"),
+        (-1, "int32", [[3, 4], [2, 1]], "only on the axis"),
+        (0, "int32", [[3, 4], [3, 4]], "batch axis"),
+        (3, "int32", [[3, 4], [3, 4]], "axis"),
+    ],
+)
+def test_gather_rejects_mismatched_inputs(
+    axis: int, index_dtype: str, shapes: list[list[int]], message: str
+) -> None:
+    graph = _graph("math.take_along_axis", {"axis": axis}, shapes)
+    graph.nodes[1].parameters["dtype"] = index_dtype
+
+    result = ValidationService(get_node_catalog()).validate(graph, ExecutionBackend.JAX, True)
+
+    assert not result.valid
+    assert any(message in item.message.lower() for item in result.diagnostics)
 
 
 ###############################################################################
