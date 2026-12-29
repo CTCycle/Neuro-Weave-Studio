@@ -175,14 +175,26 @@ def _expand_operation_spec(spec: dict[str, Any]) -> dict[str, Any]:
     family = str(spec["family"])
     variadic = bool(spec.get("variadic", False))
     accepts_multiple = variadic or family in {"binary", "elementwise"}
-    input_definition = {
-        "id": "inputs" if accepts_multiple else "input",
-        "display_name": "Inputs" if accepts_multiple else "Input",
-        "kind": "tensor_list" if accepts_multiple else "tensor",
-        "required": True,
-        "accepts_multiple": accepts_multiple,
-        "rank": None,
-    }
+    # An operation whose operands have different roles declares one named port for each.
+    input_definitions = [
+        {
+            "id": port["id"],
+            "display_name": port["display_name"],
+            "kind": "tensor_list" if accepts_multiple else "tensor",
+            "required": True,
+            "accepts_multiple": accepts_multiple,
+            "rank": None,
+        }
+        for port in cast(
+            list[dict[str, str]],
+            spec.get("inputs")
+            or [
+                {"id": "inputs", "display_name": "Inputs"}
+                if accepts_multiple
+                else {"id": "input", "display_name": "Input"}
+            ],
+        )
+    ]
     shape_behavior = str(
         spec.get("shape_behavior", "reduce" if family == "reduction" else "preserve")
     )
@@ -206,7 +218,7 @@ def _expand_operation_spec(spec: dict[str, Any]) -> dict[str, Any]:
         "display_name": spec["display_name"],
         "category": spec.get("category", "mathematical"),
         "description": spec.get("description", f"{spec['display_name']} operation."),
-        "inputs": [input_definition],
+        "inputs": input_definitions,
         "outputs": [
             {
                 "id": "output",

@@ -47,6 +47,7 @@ OperationShapeBehavior = Literal[
     "stack",
     "matmul",
     "take",
+    "select",
     "expression",
 ]
 OperationOutputDtype = Literal["same", "bool", "int64", "parameter"]

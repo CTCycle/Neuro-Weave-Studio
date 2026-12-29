@@ -21,9 +21,15 @@ from domain.enums import ExecutionBackend
 from domain.graph import ModelGraph
 from models.native_runtime import build_native_model, forward_native
 from services.validation_service import ValidationService
+from validation.graph_utils import ordered_incoming_edges
 
 FILL = 0.1
 Case = tuple[str, dict[str, Any], list[list[int]]]
+# Input dtypes of nodes that do not take float32 on every port.
+INPUT_DTYPES = {
+    "layer.embedding": ["int64"],
+    "math.where": ["bool", "float32", "float32"],
+}
 
 
 ###############################################################################
@@ -34,10 +40,10 @@ def _to_numpy(value: Any) -> np.ndarray:
 ###############################################################################
 def _graph(definition_id: str, parameters: dict[str, Any], shapes: list[list[int]]) -> ModelGraph:
     ports = [port.id for port in get_node_catalog().get(definition_id, 1).inputs]
-    dtype = "int64" if definition_id == "layer.embedding" else "float32"
+    dtypes = INPUT_DTYPES.get(definition_id, ["float32"] * len(shapes))
     inputs = [
         node(f"input_{index}", "input.tensor", {"shape": shape, "dtype": dtype})
-        for index, shape in enumerate(shapes)
+        for index, (shape, dtype) in enumerate(zip(shapes, dtypes, strict=True))
     ]
     return ModelGraph(
         nodes=[*inputs, node("operation", definition_id, parameters)],
@@ -53,6 +59,11 @@ def _inputs(definition_id: str, shapes: list[list[int]]) -> list[np.ndarray]:
     generator = np.random.default_rng(7)
     if definition_id == "layer.embedding":
         return [generator.integers(0, 10, (2, *shape)) for shape in shapes]
+    if definition_id == "math.where":
+        condition, when_true, when_false = (generator.normal(size=(2, *s)) for s in shapes)
+        # Multiplying by a mask would turn an unselected infinity into NaN.
+        when_true[..., 0], when_false[..., 0] = np.inf, -np.inf
+        return [condition > 0, when_true.astype("float32"), when_false.astype("float32")]
     return [generator.normal(size=(2, *shape)).astype("float32") for shape in shapes]
 
 
@@ -407,6 +418,7 @@ OPERATION_CASES: list[tuple[str, dict[str, Any], list[list[int]], Callable[..., 
     ("math.reshape", {"target_shape": [-1, 2]}, ONE, lambda x: x.reshape(2, 6, 2)),
     ("math.squeeze", LAST, [[3, 1]], lambda x: x[..., 0]),
     ("math.take", {"index": -1, "axis": 1}, ONE, lambda x: x[:, -1]),
+    ("math.where", {}, THREE, np.where),
     ("math.tile", {"multiples": [1, 2, 3]}, ONE, lambda x: np.tile(x, (1, 2, 3))),
     ("math.transpose", {"axes": [0, 2, 1]}, ONE, lambda x: x.transpose(0, 2, 1)),
     ("math.slice", {"expression": "x[:, 1:, ::2]"}, ONE, lambda x: x[:, 1:, ::2]),
@@ -606,6 +618,42 @@ def test_float_only_operation_rejects_integer_input() -> None:
 
     assert not result.valid
     assert any("Cast node" in item.message for item in result.diagnostics)
+
+
+###############################################################################
+@pytest.mark.parametrize(
+    ("dtypes", "shapes", "message"),
+    [
+        (["float32", "float32", "float32"], THREE, "must be boolean"),
+        (["bool", "float32", "int32"], THREE, "same dtype"),
+        (["bool", "float32", "float32"], [[3, 4], [3, 4], [3, 5]], "same shape"),
+        (["bool", "float32", "float32"], [[4], [3, 4], [3, 4]], "same rank"),
+    ],
+)
+def test_select_rejects_mismatched_inputs(
+    dtypes: list[str], shapes: list[list[int]], message: str
+) -> None:
+    graph = _graph("math.where", {}, shapes)
+    for item, dtype in zip(graph.nodes, dtypes, strict=False):
+        item.parameters["dtype"] = dtype
+
+    result = ValidationService(get_node_catalog()).validate(graph, ExecutionBackend.JAX, True)
+
+    assert not result.valid
+    assert any(message in item.message for item in result.diagnostics)
+
+
+###############################################################################
+def test_select_uses_port_names_rather_than_connection_order() -> None:
+    graph = _graph("math.where", {}, THREE)
+    catalog = get_node_catalog()
+
+    reversed_graph = graph.model_copy(update={"edges": graph.edges[::-1]})
+
+    assert [
+        item.target_port_id
+        for item in ordered_incoming_edges(reversed_graph, "operation", catalog.get("math.where"))
+    ] == ["condition", "when_true", "when_false"]
 
 
 ###############################################################################

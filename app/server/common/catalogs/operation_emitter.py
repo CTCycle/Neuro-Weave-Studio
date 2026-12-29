@@ -377,6 +377,8 @@ def emit_operation_source(
         if backend == "tensorflow" and parameters.get("index", 0) < 0:
             index = f"tf.shape({inputs[0]})[{axis}] + {index}"
         return f"{symbol}({inputs[0]}, {index}, axis={axis})"
+    if behavior == "select":
+        return f"{symbol}({', '.join(inputs)})"
     if behavior == "preserve":
         return f"{symbol}({inputs[0]})"
     raise OperationEmissionError(f"No source emitter for operation behavior '{behavior}'")
@@ -541,6 +543,8 @@ def apply_runtime_operation(
         return function(inputs[0], [batch_dimension, *target])
     if behavior == "take":
         return function(inputs[0], parameters.get("index", 0), axis=parameters.get("axis", -1))
+    if behavior == "select":
+        return function(*inputs)
     if behavior == "repeat":
         return function(inputs[0], parameters.get("repeats", 1), axis=parameters.get("axis", -1))
     if behavior == "tile":

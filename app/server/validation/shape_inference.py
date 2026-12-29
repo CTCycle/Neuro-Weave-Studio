@@ -792,6 +792,23 @@ def _operation_shape(
             shape=[value for index, value in enumerate(source.shape) if index != axis],
             dtype=source.dtype,
         )
+    if behavior == "select":
+        if len(input_specs) != 3:
+            raise ShapeInferenceError("Select requires a condition and two value inputs")
+        condition, when_true, when_false = input_specs
+        if condition.dtype is not DataType.BOOL:
+            raise ShapeInferenceError("The condition input must be boolean")
+        if when_true.dtype != when_false.dtype:
+            raise ShapeInferenceError("Both value inputs must have the same dtype")
+        if len({len(spec.shape) for spec in input_specs}) != 1:
+            raise ShapeInferenceError("Select inputs must have the same rank")
+        shape = []
+        for dimensions in zip(*(spec.shape for spec in input_specs), strict=True):
+            known = {dimension for dimension in dimensions if isinstance(dimension, int)}
+            if len(known) > 1:
+                raise ShapeInferenceError("Select inputs must have the same shape")
+            shape.append(known.pop() if known else None)
+        return TensorSpec(shape=shape, dtype=when_true.dtype)
     raise ShapeInferenceError(f"No shape inference rule for operation behavior '{behavior}'")
 
 
