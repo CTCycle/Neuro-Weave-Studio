@@ -42,6 +42,34 @@ def topological_order(graph: ModelGraph) -> list[str]:
 
 
 ###############################################################################
+def find_cycle(graph: ModelGraph) -> list[str]:
+    """Return the node ids of one cycle in edge order, or an empty list."""
+
+    outgoing = adjacency(graph)
+    # Dangling connections are reported separately and cannot be part of a cycle.
+    finished = {edge.target_node_id for edge in graph.edges} - {node.id for node in graph.nodes}
+    for node in graph.nodes:
+        if node.id in finished:
+            continue
+        path = [node.id]
+        on_path = {node.id}
+        pending = [iter(outgoing.get(node.id, []))]
+        while pending:
+            target = next(pending[-1], None)
+            if target is None:
+                pending.pop()
+                on_path.discard(path[-1])
+                finished.add(path.pop())
+            elif target in on_path:
+                return path[path.index(target) :]
+            elif target not in finished:
+                path.append(target)
+                on_path.add(target)
+                pending.append(iter(outgoing.get(target, [])))
+    return []
+
+
+###############################################################################
 def would_create_cycle(graph: ModelGraph, source_node_id: str, target_node_id: str) -> bool:
     if source_node_id == target_node_id:
         return True

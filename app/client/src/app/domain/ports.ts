@@ -38,18 +38,29 @@ export function materializePorts(
   return materialized
 }
 
+/** Parameters as the node behaves with them: values omitted from a sparse graph fall back to the declared defaults. */
+export function effectiveParameters(
+  manifest: NodeManifest,
+  parameters: Record<string, unknown>,
+): Record<string, unknown> {
+  const defaults = manifest.parameters.flatMap((definition) => (
+    definition.default === undefined || definition.default === null ? [] : [[definition.id, definition.default]]
+  ))
+  return { ...Object.fromEntries(defaults), ...parameters }
+}
+
 export function materializedInputs(
   manifest: NodeManifest,
   parameters: Record<string, unknown> = {},
 ): PortDefinition[] {
-  return materializePorts(manifest.inputs, parameters)
+  return materializePorts(manifest.inputs, effectiveParameters(manifest, parameters))
 }
 
 export function materializedOutputs(
   manifest: NodeManifest,
   parameters: Record<string, unknown> = {},
 ): PortDefinition[] {
-  return materializePorts(manifest.outputs, parameters)
+  return materializePorts(manifest.outputs, effectiveParameters(manifest, parameters))
 }
 
 function formatPattern(

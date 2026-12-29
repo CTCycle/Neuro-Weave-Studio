@@ -30,8 +30,8 @@ export class ValidationPanelComponent {
   diagnosticContext(diagnostic: ValidationDiagnostic): string {
     const context = [
       diagnostic.parameter_id ? `Parameter ${diagnostic.parameter_id}` : '',
-      diagnostic.node_id ? `Node ${diagnostic.node_id}` : '',
-      diagnostic.edge_id ? `Connection ${diagnostic.edge_id}` : '',
+      diagnostic.node_id ? `Node ${this.nodeLabel(diagnostic.node_id)}` : '',
+      diagnostic.edge_id ? `Connection ${this.edgeLabel(diagnostic.edge_id)}` : '',
     ].filter(Boolean)
     const expected = diagnostic.details['expected_shape'] ?? diagnostic.details['expected_rank']
     const received = diagnostic.details['received_shape'] ?? diagnostic.details['received_rank']
@@ -39,6 +39,15 @@ export class ValidationPanelComponent {
       context.push(`Expected ${this.detailValue(expected)} · received ${this.detailValue(received)}`)
     }
     return context.join(' · ') || 'Graph-level finding'
+  }
+
+  private nodeLabel(nodeId: string): string {
+    return this.store.nodes().find((node) => node.id === nodeId)?.data.label || nodeId
+  }
+
+  private edgeLabel(edgeId: string): string {
+    const edge = this.store.edges().find((item) => item.id === edgeId)
+    return edge ? `${this.nodeLabel(edge.source)} → ${this.nodeLabel(edge.target)}` : edgeId
   }
 
   private detailValue(value: unknown): string {

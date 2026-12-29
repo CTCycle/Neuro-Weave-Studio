@@ -250,7 +250,8 @@ const dynamicOutput: PortDefinition = {
 const splitManifest = {
   inputs: [],
   outputs: [dynamicOutput],
-} as NodeManifest
+  parameters: [{ id: 'sections', default: 2 }],
+} as unknown as NodeManifest
 
 describe('declarative port materialization', () => {
   it('expands parameter-driven outputs into stable canonical ports', () => {
@@ -259,6 +260,10 @@ describe('declarative port materialization', () => {
       { id: 'output_1', label: 'Output 1' },
       { id: 'output_2', label: 'Output 2' },
     ])
+  })
+
+  it('uses the declared default when a sparse graph omits the cardinality parameter', () => {
+    expect(materializedOutputs(splitManifest, {}).map((port) => port.id)).toEqual(['output_0', 'output_1'])
   })
 
   it('rejects values outside the declared cardinality contract', () => {

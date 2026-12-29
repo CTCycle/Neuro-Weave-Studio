@@ -5,7 +5,7 @@ import { Component, HostListener, computed, effect, inject, input, output, signa
 import { ReactiveFormsModule, UntypedFormControl, UntypedFormGroup } from '@angular/forms'
 import { LucideTrash2, LucideX } from '@lucide/angular'
 import type { EditorNode } from '../../../domain/editor.types'
-import { materializedInputs, materializedOutputs } from '../../../domain/ports'
+import { effectiveParameters, materializedInputs, materializedOutputs } from '../../../domain/ports'
 import type { ExecutionBackend, NodeManifest, ParameterCapability, ParameterDefinition, PortDefinition } from '../../../domain/types'
 import { conditionMatches, effectiveParameterDefault, resolveImplementationCompatibility, resolveParameterCompatibility } from '../../../domain/types'
 import { isEffectivelyEmptyObject } from '../../../domain/parameter-utils'
@@ -249,7 +249,7 @@ export class PropertiesInspectorComponent {
   isChoice(definition: ParameterDefinition): boolean { return isFiniteParameter(definition) }
   isStructured(definition: ParameterDefinition): boolean { return definition.type === 'shape' || definition.type === 'list' || definition.type === 'tuple' || definition.type === 'object' }
   structuredPlaceholder(definition: ParameterDefinition): string { return definition.id === 'quantization_config' ? 'Leave empty to keep quantization disabled' : definition.type === 'shape' || definition.type === 'list' || definition.type === 'tuple' ? '[ … ]' : '{ "class_name": "…", "config": {} }' }
-  isVisible(definition: ParameterDefinition, node: { data: { parameters: Record<string, unknown> } }): boolean { return !definition.visible_when || conditionMatches(definition.visible_when, node.data.parameters) }
+  isVisible(definition: ParameterDefinition, node: { data: { manifest: NodeManifest; parameters: Record<string, unknown> } }): boolean { return !definition.visible_when || conditionMatches(definition.visible_when, effectiveParameters(node.data.manifest, node.data.parameters)) }
   isRuntimeInputShape(manifest: NodeManifest, definition: ParameterDefinition): boolean { return manifest.semantic_role === 'input' && definition.id === 'shape' }
   isQuantizationConfiguration(definition: ParameterDefinition): boolean { return definition.id === 'quantization_config' }
   hasExplicitConfiguration(node: { data: { parameters: Record<string, unknown> } }, definition: ParameterDefinition): boolean { const value = node.data.parameters[definition.id]; return value !== null && value !== undefined && !isEffectivelyEmptyObject(value) }
@@ -276,7 +276,7 @@ export class PropertiesInspectorComponent {
   nodeStatus(node: { id: string; data: { manifest: NodeManifest; parameters: Record<string, unknown> } }): { label: string; tone: 'ready' | 'warning' | 'error' } {
     if (!resolveImplementationCompatibility(node.data.manifest, this.executionBackend(), this.kerasEnabled()).available) return { label: 'Unavailable', tone: 'error' }
     const incompatibleParameter = node.data.manifest.parameters.some((definition) => {
-      if (definition.visible_when && !conditionMatches(definition.visible_when, node.data.parameters)) return false
+      if (!this.isVisible(definition, node)) return false
       return !resolveParameterCompatibility(
         node.data.manifest,
         definition,

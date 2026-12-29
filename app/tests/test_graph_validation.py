@@ -3,12 +3,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
 
 from common.catalogs.loader import get_node_catalog
 from domain.diagnostics import ConnectionValidationResult
 from domain.enums import DiagnosticSeverity, ExecutionBackend
 from domain.graph import EdgeInstance, ModelGraph, NodeInstance, OutputBinding, Position
+from services.compilation_service import CompilationService
 from services.connection_validation_service import ConnectionValidationService
 from services.validation_service import ValidationService
 from validation.shape_inference import infer_shapes
@@ -1589,3 +1592,222 @@ def test_proposed_edge_respects_execution_profile() -> None:
 
     assert keras_result.valid
     assert native_tensorflow_result.valid
+
+
+###############################################################################
+def _edge(edge_id: str, source: str, target: str, **ports: str) -> EdgeInstance:
+    return EdgeInstance(
+        id=edge_id,
+        source_node_id=source,
+        source_port_id=ports.get("source_port", "output"),
+        target_node_id=target,
+        target_port_id=ports.get("target_port", "input"),
+    )
+
+
+###############################################################################
+def _labelled_graph() -> ModelGraph:
+    graph = ModelGraph(
+        nodes=[
+            make_node("input", "input.tabular", {"shape": [4]}),
+            make_node("dense", "layer.dense", {"units": 4}),
+            make_node("output", "output.regression"),
+        ],
+        edges=[_edge("e1", "input", "dense"), _edge("e2", "dense", "output")],
+    )
+    for node, label in zip(graph.nodes, ["Features", "Hidden", "Prediction"], strict=True):
+        node.label = label
+    return graph
+
+
+###############################################################################
+def _add_node(
+    graph: ModelGraph, node_id: str, definition_id: str, label: str, *edges: EdgeInstance
+) -> None:
+    node = make_node(node_id, definition_id)
+    node.label = label
+    graph.nodes.append(node)
+    graph.edges.extend(edges)
+
+
+###############################################################################
+def _missing_required_input(graph: ModelGraph) -> None:
+    del graph.edges[0]
+
+
+###############################################################################
+def _disconnected_node(graph: ModelGraph) -> None:
+    _add_node(graph, "orphan", "layer.dense", "Orphan")
+
+
+###############################################################################
+def _cycle(graph: ModelGraph) -> None:
+    _add_node(graph, "add", "math.add", "Feedback")
+    graph.edges = [
+        _edge("e1", "input", "add", target_port="inputs"),
+        _edge("e2", "add", "dense"),
+        _edge("e3", "dense", "add", target_port="inputs"),
+        _edge("e4", "dense", "output"),
+    ]
+
+
+###############################################################################
+def _missing_node(graph: ModelGraph) -> None:
+    graph.edges[0].source_node_id = "ghost"
+    graph.edges.append(_edge("back", "dense", "ghost"))
+
+
+###############################################################################
+def _wrong_port_kind(graph: ModelGraph) -> None:
+    graph.nodes[0] = make_node("input", "input.mask", {"shape": [4]})
+
+
+###############################################################################
+def _unknown_port(graph: ModelGraph) -> None:
+    graph.edges[0].target_port_id = "bogus"
+
+
+###############################################################################
+def _duplicate_connection(graph: ModelGraph) -> None:
+    graph.edges.append(_edge("again", "input", "dense"))
+
+
+###############################################################################
+def _second_connection_on_single_input(graph: ModelGraph) -> None:
+    _add_node(graph, "other", "input.tabular", "Other", _edge("extra", "other", "dense"))
+
+
+###############################################################################
+def _rank_mismatch(graph: ModelGraph) -> None:
+    graph.nodes[1] = make_node("dense", "conv.conv2d")
+    graph.nodes[1].label = "Image filter"
+
+
+###############################################################################
+def _add_shape_mismatch(graph: ModelGraph) -> None:
+    graph.nodes[1] = make_node("dense", "math.add")
+    graph.nodes[1].label = "Sum"
+    graph.edges[0].target_port_id = "inputs"
+    other = make_node("other", "input.tabular", {"shape": [5]})
+    graph.nodes.append(other)
+    graph.edges.append(_edge("extra", "other", "dense", target_port="inputs"))
+
+
+###############################################################################
+def _missing_required_parameter(graph: ModelGraph) -> None:
+    graph.nodes[1] = make_node("dense", "layer.reshape")
+
+
+###############################################################################
+def _invalid_parameter_value(graph: ModelGraph) -> None:
+    graph.nodes[1].parameters["units"] = 0
+
+
+###############################################################################
+def _unknown_definition(graph: ModelGraph) -> None:
+    graph.nodes[1].definition_id = "custom.not_installed"
+
+
+###############################################################################
+@pytest.mark.parametrize(
+    ("corrupt", "code", "node_id", "edge_id", "fragment"),
+    [
+        (_missing_required_input, "missing_required_connection", "dense", None, "'Input'"),
+        (_disconnected_node, "unreachable_model_output", "orphan", None, None),
+        (_cycle, "cycle_detected", "add", None, "Feedback -> Hidden"),
+        (_missing_node, "dangling_edge", "dense", "e1", "missing node 'ghost'"),
+        (_wrong_port_kind, "incompatible_port_kind", "dense", "e1", "Input (tensor)"),
+        (_unknown_port, "invalid_port_reference", "dense", "e1", "'Hidden'"),
+        (_duplicate_connection, "duplicate_connection", "dense", "again", None),
+        (
+            _second_connection_on_single_input,
+            "multiple_connections_not_allowed",
+            "dense",
+            "extra",
+            "'Input'",
+        ),
+        (_rank_mismatch, "shape_inference_failed", "dense", None, "'Image filter'"),
+        (_add_shape_mismatch, "shape_inference_failed", "dense", None, "'Sum'"),
+        (_missing_required_parameter, "missing_parameter", "dense", None, "'Target Shape'"),
+        (_invalid_parameter_value, "parameter_below_minimum", "dense", None, "at least 1"),
+        (_unknown_definition, "unknown_node_definition", "dense", None, "custom.not_installed"),
+    ],
+    ids=[
+        "missing-required-input",
+        "disconnected-node",
+        "cycle",
+        "missing-node",
+        "wrong-port-kind",
+        "unknown-port",
+        "duplicate-connection",
+        "too-many-connections",
+        "rank-mismatch",
+        "add-shape-mismatch",
+        "missing-required-parameter",
+        "invalid-parameter-value",
+        "unknown-definition",
+    ],
+)
+def test_invalid_graphs_are_diagnosed_and_not_compiled(
+    corrupt: Callable[[ModelGraph], None],
+    code: str,
+    node_id: str,
+    edge_id: str | None,
+    fragment: str | None,
+) -> None:
+    graph = _labelled_graph()
+    corrupt(graph)
+    catalog = get_node_catalog()
+    validator = ValidationService(catalog)
+
+    result = validator.validate(graph, ExecutionBackend.PYTORCH, True)
+    compiled = CompilationService(catalog, validator).compile(graph, ExecutionBackend.PYTORCH, True)
+
+    assert not result.valid
+    matches = [
+        item
+        for item in result.diagnostics
+        if item.severity == DiagnosticSeverity.ERROR
+        and item.node_id == node_id
+        and item.code == code
+        and (edge_id is None or item.edge_id == edge_id)
+        and (fragment is None or fragment in item.message)
+    ]
+    assert matches, result.diagnostics
+    assert not compiled.valid
+    assert not compiled.code
+
+
+###############################################################################
+@pytest.mark.parametrize(
+    "graph",
+    [
+        ModelGraph(
+            nodes=[
+                make_node("input", "input.image", {"shape": [8, 8, 3]}),
+                make_node("upsample", "conv.upsampling"),
+                make_node("output", "output.custom"),
+            ],
+            edges=[_edge("e1", "input", "upsample"), _edge("e2", "upsample", "output")],
+        ),
+        ModelGraph(
+            nodes=[
+                make_node("input", "input.tabular", {"shape": [8]}),
+                make_node("split", "merge.split"),
+                make_node("add", "math.add"),
+                make_node("output", "output.regression"),
+            ],
+            edges=[
+                _edge("e1", "input", "split"),
+                _edge("e2", "split", "add", source_port="output_0", target_port="inputs"),
+                _edge("e3", "split", "add", source_port="output_1", target_port="inputs"),
+                _edge("e4", "add", "output"),
+            ],
+        ),
+    ],
+    ids=["upsampling", "split"],
+)
+def test_omitted_optional_parameters_use_their_defaults(graph: ModelGraph) -> None:
+    result = ValidationService(get_node_catalog()).validate(graph, ExecutionBackend.PYTORCH, True)
+
+    assert result.valid, result.diagnostics

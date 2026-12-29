@@ -31,6 +31,7 @@ from domain.ports import materialized_inputs, materialized_outputs
 from domain.tensor import TensorSpec
 from validation.compile_configuration import validate_model_configuration
 from validation.graph_utils import (
+    find_cycle,
     nodes_reaching,
     reachable_nodes,
     topological_order,
@@ -693,6 +694,9 @@ class ValidationService:
                         },
                     )
                 )
+            condition_parameters = {
+                parameter.id: parameter.default for parameter in manifest.parameters
+            } | node.parameters
             known_parameter_ids = {parameter.id for parameter in manifest.parameters}
             unknown_parameters = sorted(set(node.parameters) - known_parameter_ids)
             for parameter_id in unknown_parameters:
@@ -708,7 +712,7 @@ class ValidationService:
                     )
                 )
             for parameter in manifest.parameters:
-                if not _condition_matches(parameter.visible_when, node.parameters):
+                if not _condition_matches(parameter.visible_when, condition_parameters):
                     continue
                 supplied = parameter.id in node.parameters
                 capability = mapping.parameters.get(parameter.id) if mapping is not None else None
@@ -716,7 +720,7 @@ class ValidationService:
                 value = node.parameters[parameter.id] if supplied else default
                 required = parameter.required or (
                     bool(parameter.required_when)
-                    and _condition_matches(parameter.required_when, node.parameters)
+                    and _condition_matches(parameter.required_when, condition_parameters)
                 )
                 if required and not supplied:
                     diagnostics.append(
@@ -831,7 +835,7 @@ class ValidationService:
                     )
                 if (
                     supplied
-                    and not _condition_matches(parameter.enabled_when, node.parameters)
+                    and not _condition_matches(parameter.enabled_when, condition_parameters)
                     and value != default
                 ):
                     diagnostics.append(
@@ -1003,7 +1007,11 @@ class ValidationService:
                     ValidationDiagnostic(
                         code="dangling_edge",
                         severity=DiagnosticSeverity.ERROR,
-                        message="Edge references a missing node",
+                        message=(
+                            f"Connection '{edge.id}' references missing node "
+                            f"'{edge.source_node_id if source is None else edge.target_node_id}'"
+                        ),
+                        node_id=next((item.id for item in (source, target) if item), None),
                         edge_id=edge.id,
                     )
                 )
@@ -1039,12 +1047,19 @@ class ValidationService:
                 None,
             )
             if source_port is None or target_port is None:
+                owner, direction, port_id = (
+                    (source, "output", edge.source_port_id)
+                    if source_port is None
+                    else (target, "input", edge.target_port_id)
+                )
                 diagnostics.append(
                     ValidationDiagnostic(
                         code="invalid_port_reference",
                         severity=DiagnosticSeverity.ERROR,
-                        message="Edge references an unknown source or target port",
+                        message=f"'{owner.label or owner.id}' has no {direction} port '{port_id}'",
+                        node_id=owner.id,
                         edge_id=edge.id,
+                        details={"port_id": port_id},
                     )
                 )
                 continue
@@ -1081,7 +1096,11 @@ class ValidationService:
                     ValidationDiagnostic(
                         code="incompatible_port_kind",
                         severity=DiagnosticSeverity.ERROR,
-                        message=f"Cannot connect {source_port.kind.value} to {target_port.kind.value}",
+                        message=(
+                            f"Cannot connect {source_port.display_name} ({source_port.kind.value}) "
+                            f"to {target_port.display_name} ({target_port.kind.value})"
+                        ),
+                        node_id=target.id,
                         edge_id=edge.id,
                     )
                 )
@@ -1098,6 +1117,7 @@ class ValidationService:
                         code="duplicate_connection",
                         severity=DiagnosticSeverity.ERROR,
                         message="The same port connection is declared more than once",
+                        node_id=target.id,
                         edge_id=edge.id,
                     )
                 )
@@ -1112,6 +1132,7 @@ class ValidationService:
                         severity=DiagnosticSeverity.ERROR,
                         message=f"Port '{target_port.display_name}' accepts only one connection",
                         node_id=target.id,
+                        edge_id=edge.id,
                     )
                 )
 
@@ -1296,14 +1317,16 @@ class ValidationService:
                     )
                 )
 
-        try:
-            topological_order(graph)
-        except ValueError:
+        cycle = [nodes[node_id] for node_id in find_cycle(graph)]
+        if cycle:
+            route = " -> ".join(node.label or node.id for node in [*cycle, cycle[0]])
             diagnostics.append(
                 ValidationDiagnostic(
                     code="cycle_detected",
                     severity=DiagnosticSeverity.ERROR,
-                    message="The graph must be a directed acyclic graph",
+                    message=f"Connections form a cycle: {route}",
+                    node_id=cycle[0].id,
+                    details={"node_ids": [node.id for node in cycle]},
                 )
             )
 
