@@ -16,7 +16,7 @@ import { BuilderTabsStore, shouldReuseProjectTab, type BuilderTab, type NewBuild
 import { GraphCanvasComponent } from './components/graph-canvas.component'
 import { NodeCatalogComponent } from './components/node-catalog.component'
 import { PropertiesInspectorComponent } from './components/properties-inspector.component'
-import { ResizableValidationRegionComponent, COLLAPSED_VALIDATION_HEIGHT, DEFAULT_VALIDATION_HEIGHT } from './components/resizable-validation-region.component'
+import { ResizableValidationRegionComponent, DEFAULT_VALIDATION_HEIGHT } from './components/resizable-validation-region.component'
 import { ValidationPanelComponent } from './components/validation-panel.component'
 import { ThemedSelectComponent, type ThemedSelectOption } from '../../shared/components/themed-select.component'
 import { ModalGuardDirective } from '../../shared/components/modal-guard.directive'
@@ -129,8 +129,8 @@ export class ModelBuilderPageComponent {
   readonly notice = signal<string | null>(null)
   readonly mobilePanel = signal<'catalog' | 'inspector' | null>(null)
   readonly fullCanvas = signal(false)
-  /** Keeps notices above the validation panel, so they never cover its toggle or findings. */
-  readonly noticeBottom = computed(() => this.fullCanvas() ? 18 : (this.validationExpanded() ? this.validationHeight() : COLLAPSED_VALIDATION_HEIGHT) + 28)
+  /** Keeps notices in the header row of the validation panel, clear of its findings and of the canvas above. */
+  readonly noticeBottom = computed(() => this.fullCanvas() || !this.validationExpanded() ? 18 : this.validationHeight() - 33)
   readonly initialized = signal(false)
   readonly openError = signal<string | null>(null)
   readonly saveConflict = signal<SaveConflict | null>(null)

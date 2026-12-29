@@ -292,7 +292,13 @@ test('explains invalid architectures on the affected node and accepts the repair
     await openBuilder(page, project)
     await page.getByRole('button', { name: 'Validate', exact: true }).click()
     await expect(validationState(page)).toHaveAttribute('data-validation-state', 'blocked')
-    await page.locator('.validation-summary').click()
+    await page.locator('.validation-summary').getByText('Validation', { exact: true }).click()
+
+    // The notice of the check stays in the panel header: over neither the findings nor the canvas.
+    const [notice, canvas, findings] = await Promise.all(['.builder-notice', '.canvas-shell', '.validation-body']
+      .map(async (selector) => (await page.locator(selector).boundingBox())!))
+    expect(notice.y).toBeGreaterThanOrEqual(canvas.y + canvas.height)
+    expect(notice.y + notice.height).toBeLessThanOrEqual(findings.y)
 
     await finding(/Node after/).click()
     await expect(selected('after')).toBeVisible()

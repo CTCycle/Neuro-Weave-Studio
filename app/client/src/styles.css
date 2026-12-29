@@ -974,6 +974,7 @@ nw-graph-canvas { display: contents; }
 .canvas-empty-state { position: absolute; inset: 50% auto auto 50%; z-index: 3; display: flex; width: 240px; transform: translate(-50%, -50%); align-items: center; flex-direction: column; gap: 6px; padding: 22px; border: 1px dashed var(--border-strong); background: rgba(13,21,28,.8); color: var(--muted); text-align: center; pointer-events: none; }
 .canvas-empty-state strong { color: var(--text); font-size: 13px; }
 .canvas-empty-state > span:last-child { font-size: 10px; line-height: 1.4; }
+.builder-page:has(.canvas-context-menu) .builder-notice { visibility: hidden; }
 .canvas-context-menu { position: absolute; z-index: 20; display: flex; min-width: 188px; flex-direction: column; padding: 5px; border: 1px solid var(--border-strong); border-radius: 6px; background: #18242d; box-shadow: 0 14px 34px rgba(0,0,0,.45); }
 .canvas-context-menu button { display: block; width: 100%; padding: 8px 9px; border: 0; border-radius: 4px; background: transparent; color: var(--text); text-align: left; font-size: 10px; cursor: pointer; }
 .canvas-context-menu button:hover:not(:disabled), .canvas-context-menu button:focus-visible:not(:disabled) { background: rgba(101,201,212,.12); color: var(--cyan); outline: none; }
