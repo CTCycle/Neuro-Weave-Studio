@@ -8,7 +8,7 @@ import { FCanvasComponent, FFlowModule, FZoomDirective, type FCreateConnectionEv
 import type { EditorNode } from '../../../domain/editor.types'
 import { materializedInputs, materializedOutputs } from '../../../domain/ports'
 import { ApiService } from '../../../core/api/api.service'
-import type { ExecutionBackend, ValidationDiagnostic, ValidationResult } from '../../../domain/types'
+import { conditionMatches, type ExecutionBackend, type ValidationDiagnostic, type ValidationResult } from '../../../domain/types'
 import { GraphEditorStore } from '../state/graph-editor.store'
 import { TensorInspectionCoordinator } from '../../tensor-inspection/tensor-inspection.coordinator'
 import { connectionCandidates } from '../graph/graph-validation'
@@ -465,7 +465,7 @@ export class GraphCanvasComponent implements OnChanges {
   portEnabled(node: EditorNode, direction: 'input' | 'output', portId: string): boolean {
     const ports = direction === 'input' ? this.inputPorts(node) : this.outputPorts(node)
     const port = ports.find((item) => item.id === portId)
-    return port ? this.conditionMatches(port.enabled_when ?? {}, node.data.parameters) : false
+    return port ? conditionMatches(port.enabled_when, node.data.parameters) : false
   }
 
   inputPorts(node: EditorNode) {
@@ -482,21 +482,6 @@ export class GraphCanvasComponent implements OnChanges {
     } catch {
       return []
     }
-  }
-
-  private conditionMatches(condition: Record<string, unknown>, parameters: Record<string, unknown>): boolean {
-    return Object.entries(condition).every(([parameterId, expected]) => {
-      const actual = parameters[parameterId]
-      if (Array.isArray(expected)) return expected.includes(actual)
-      if (expected && typeof expected === 'object') {
-        const details = expected as Record<string, unknown>
-        if ('equals' in details && actual !== details['equals']) return false
-        if ('not_equals' in details && actual === details['not_equals']) return false
-        if ('in' in details && Array.isArray(details['in']) && !details['in'].includes(actual)) return false
-        if ('not_in' in details && Array.isArray(details['not_in']) && details['not_in'].includes(actual)) return false
-      } else if (actual !== expected) return false
-      return true
-    })
   }
 
   toggleViewportLock(): void { this.viewportLocked.update((locked) => !locked) }
@@ -519,20 +504,19 @@ export class GraphCanvasComponent implements OnChanges {
       return
     }
     if (event.key === 'Escape' && (this.canvasMenu() || this.nodeMenu())) { event.preventDefault(); this.closeMenus(); return }
-    const command = event.ctrlKey || event.metaKey
     const target = event.target
-    const editing = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement
-    if (command && event.key.toLowerCase() === 'z') {
-      event.preventDefault()
-      if (event.shiftKey) this.store.redo()
-      else this.store.undo()
-      return
-    }
-    if (command && event.key.toLowerCase() === 'y') { event.preventDefault(); this.store.redo(); return }
-    if (command && event.key.toLowerCase() === 'c' && !editing) { this.store.copySelected(); return }
-    if (command && event.key.toLowerCase() === 'v' && !editing) { event.preventDefault(); this.store.pasteCopied(); return }
-    if (command && event.key.toLowerCase() === 'l' && !editing) { event.preventDefault(); this.autoLayout(); return }
-    if (!editing && (event.key === 'Delete' || event.key === 'Backspace')) { event.preventDefault(); this.store.deleteSelected() }
+    if (this.readOnly || (target instanceof Element && target.closest('[role="dialog"], [role="alertdialog"]'))) return
+    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return
+    const key = event.key.toLowerCase()
+    if (key === 'delete' || key === 'backspace') { event.preventDefault(); this.store.deleteSelected(); return }
+    if (!event.ctrlKey && !event.metaKey) return
+    if (key === 'c') { this.store.copySelected(); return }
+    if (key === 'z' && !event.shiftKey) this.store.undo()
+    else if (key === 'z' || key === 'y') this.store.redo()
+    else if (key === 'v') this.store.pasteCopied()
+    else if (key === 'l') this.autoLayout()
+    else return
+    event.preventDefault()
   }
 
   @HostListener('document:pointerdown', ['$event'])

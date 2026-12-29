@@ -51,7 +51,7 @@ export class GraphEditorStore {
   readonly futureTrainingConfiguration = signal<ModelGraph['future_training_configuration']>({})
   readonly selectedNodeId = signal<string | null>(null)
   readonly selectedEdgeId = signal<string | null>(null)
-  readonly copiedNodeIds = signal<string[]>([])
+  readonly copiedNodes = signal<EditorNode[]>([])
   readonly past = signal<EditorHistorySnapshot[]>([])
   readonly future = signal<EditorHistorySnapshot[]>([])
   readonly graphRevision = signal(0)
@@ -273,19 +273,7 @@ export class GraphEditorStore {
         parameters: patch.parameters ?? node.data.parameters,
       },
     }
-    const nextNodes = this.nodes().map((item) => item.id === nodeId ? nextNode : item)
-    const nextEdges = this.edges().filter((edge) => (
-      (edge.source !== nodeId || this.portStillAvailable(nextNode, 'output', edge.sourceHandle ?? 'output'))
-      && (edge.target !== nodeId || this.portStillAvailable(nextNode, 'input', edge.targetHandle ?? 'input'))
-    ))
-    const nextOutputBindings = this.outputBindings().filter((binding) => (
-      binding.node_id !== nodeId || this.portStillAvailable(nextNode, 'output', binding.port_id)
-    ))
-    this.checkpoint()
-    this.nodes.set(nextNodes)
-    this.edges.set(nextEdges)
-    this.outputBindings.set(uniqueOutputBindings(nextOutputBindings))
-    this.invalidateDerivedState()
+    this.replaceNode(nextNode)
     return true
   }
 
@@ -308,22 +296,18 @@ export class GraphEditorStore {
   }
 
   copySelected(): void {
-    this.copiedNodeIds.set(this.selectedNodeId() ? [this.selectedNodeId() as string] : [])
+    const node = this.nodes().find((item) => item.id === this.selectedNodeId())
+    if (node) this.copiedNodes.set([node])
   }
 
   pasteCopied(): boolean {
-    const selected = this.nodes().filter((node) => this.copiedNodeIds().includes(node.id))
-    if (!selected.length || selected.some((node) => !this.canMaterializeNode(node.data.manifest, node.data.parameters))) return false
-    const copies = selected.map((node) => ({
-      ...structuredClone(node),
-      id: newId(node.data.manifest.id.replaceAll('.', '-')),
-      position: { x: node.position.x + 32, y: node.position.y + 32 },
-      selected: false,
-    }))
+    const copied = this.copiedNodes()
+    if (!copied.length || copied.some((node) => !this.canMaterializeNode(node.data.manifest, node.data.parameters))) return false
+    const copies = copied.map((node) => this.copyNode(node, node.data.parameters, node.data.label))
     this.checkpoint()
     this.nodes.update((nodes) => [...nodes, ...copies])
-    this.selectedNodeId.set(copies[0].id)
-    this.selectedEdgeId.set(null)
+    this.copiedNodes.set(copies)
+    this.selectNode(copies[0].id)
     this.invalidateDerivedState()
     return true
   }
@@ -445,11 +429,20 @@ export class GraphEditorStore {
     const node = this.nodes().find((item) => item.id === nodeId)
     if (!node || !node.data.manifest.parameters.length) return
     const parameters = this.defaultParameters(node.data.manifest)
+    this.replaceNode({ ...node, data: { ...node.data, parameters } })
+  }
+
+  /** Replace one node and drop the connections and outputs whose ports its new parameters removed. */
+  private replaceNode(next: EditorNode): void {
     this.checkpoint()
-    this.nodes.update((nodes) => nodes.map((item) => item.id === nodeId ? {
-      ...item,
-      data: { ...item.data, parameters },
-    } : item))
+    this.nodes.update((nodes) => nodes.map((item) => item.id === next.id ? next : item))
+    this.edges.update((edges) => edges.filter((edge) => (
+      (edge.source !== next.id || this.portStillAvailable(next, 'output', edge.sourceHandle ?? 'output'))
+      && (edge.target !== next.id || this.portStillAvailable(next, 'input', edge.targetHandle ?? 'input'))
+    )))
+    this.outputBindings.update((bindings) => uniqueOutputBindings(bindings.filter((binding) => (
+      binding.node_id !== next.id || this.portStillAvailable(next, 'output', binding.port_id)
+    ))))
     this.invalidateDerivedState()
   }
 
@@ -495,7 +488,7 @@ export class GraphEditorStore {
     this.futureTrainingConfiguration.set(structuredClone(project.graph.future_training_configuration))
     this.selectedNodeId.set(null)
     this.selectedEdgeId.set(null)
-    this.copiedNodeIds.set([])
+    this.copiedNodes.set([])
     this.past.set([])
     this.future.set([])
     this.invalidateDerivedState()
@@ -511,7 +504,7 @@ export class GraphEditorStore {
       futureTrainingConfiguration: this.futureTrainingConfiguration(),
       selectedNodeId: this.selectedNodeId(),
       selectedEdgeId: this.selectedEdgeId(),
-      copiedNodeIds: this.copiedNodeIds(),
+      copiedNodes: this.copiedNodes(),
       past: this.past(),
       future: this.future(),
     })
@@ -527,7 +520,7 @@ export class GraphEditorStore {
     this.futureTrainingConfiguration.set(cloned.futureTrainingConfiguration)
     this.selectedNodeId.set(cloned.selectedNodeId)
     this.selectedEdgeId.set(cloned.selectedEdgeId)
-    this.copiedNodeIds.set(cloned.copiedNodeIds)
+    this.copiedNodes.set(cloned.copiedNodes)
     this.past.set(cloned.past)
     this.future.set(cloned.future)
     this.invalidateDerivedState()
@@ -542,7 +535,7 @@ export class GraphEditorStore {
     this.futureTrainingConfiguration.set({})
     this.selectedNodeId.set(null)
     this.selectedEdgeId.set(null)
-    this.copiedNodeIds.set([])
+    this.copiedNodes.set([])
     this.past.set([])
     this.future.set([])
     this.invalidateDerivedState()
@@ -558,7 +551,7 @@ export class GraphEditorStore {
       futureTrainingConfiguration: this.futureTrainingConfiguration(),
       selectedNodeId: this.selectedNodeId(),
       selectedEdgeId: this.selectedEdgeId(),
-      copiedNodeIds: this.copiedNodeIds(),
+      copiedNodes: this.copiedNodes(),
       past: this.past(),
       future: this.future(),
     })

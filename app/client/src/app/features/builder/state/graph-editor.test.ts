@@ -25,7 +25,7 @@ describe('builder draft snapshots', () => {
 describe('builder-tabs.store behavior', () => {
 
 
-const session = (label: string): GraphEditorSession => ({ nodes: [], edges: [], outputBindings: [], modelConfiguration: { ...emptyModelConfiguration(), keras: { ...emptyModelConfiguration().keras, compilation: { ...emptyModelConfiguration().keras.compilation, optimizer: { id: label, parameters: {} } } } }, exportSettings: { include_comments: true, include_shape_assertions: true, preferred_binary_format: 'keras' }, futureTrainingConfiguration: {}, selectedNodeId: null, selectedEdgeId: null, copiedNodeIds: [], past: [], future: [] })
+const session = (label: string): GraphEditorSession => ({ nodes: [], edges: [], outputBindings: [], modelConfiguration: { ...emptyModelConfiguration(), keras: { ...emptyModelConfiguration().keras, compilation: { ...emptyModelConfiguration().keras.compilation, optimizer: { id: label, parameters: {} } } } }, exportSettings: { include_comments: true, include_shape_assertions: true, preferred_binary_format: 'keras' }, futureTrainingConfiguration: {}, selectedNodeId: null, selectedEdgeId: null, copiedNodes: [], past: [], future: [] })
 function tab(projectId: string | null, label: string) { return { projectId, name: projectId ? `Project ${projectId}` : 'Untitled model', description: '', executionBackend: 'pytorch' as const, kerasEnabled: true, revision: 1, graph: session(label), validation: null, validationExpanded: false, validationHeight: 160, savedBaseline: label } }
 
 describe('builder tabs store', () => {
@@ -67,6 +67,15 @@ describe('builder tabs store', () => {
     store.closeTab(firstId)
     expect(store.activeTabId()).toBe(secondId)
     expect(store.tabs()).toHaveLength(1)
+  })
+
+  it('closes the tab of a deleted model and leaves other tabs open', () => {
+    store = new BuilderTabsStore()
+    store.openTab(tab('project-1', 'first'))
+    const draftId = store.openTab(tab(null, 'draft'))
+    store.closeProject('project-1')
+    store.closeProject('missing')
+    expect(store.tabs().map((item) => item.id)).toEqual([draftId])
   })
 
   it('caps the workspace at eight open model tabs', () => {
@@ -201,7 +210,7 @@ const session = (nodes: EditorNode[], edges: EditorEdge[] = []) => ({
   futureTrainingConfiguration: {},
   selectedNodeId: null,
   selectedEdgeId: null,
-  copiedNodeIds: [],
+  copiedNodes: [],
   past: [],
   future: [],
 })
@@ -408,7 +417,7 @@ describe('neutral graph editor store', () => {
 
   it('preserves export and future-training metadata across undo and redo', () => {
     store = new GraphEditorStore()
-    store.restoreEditorSession({ nodes: [], edges: [], outputBindings: [], modelConfiguration: emptyModelConfiguration(), exportSettings: { include_comments: false, include_shape_assertions: false, preferred_binary_format: 'keras' }, futureTrainingConfiguration: { dataset: 'deferred' }, selectedNodeId: null, selectedEdgeId: null, copiedNodeIds: [], past: [], future: [] })
+    store.restoreEditorSession({ nodes: [], edges: [], outputBindings: [], modelConfiguration: emptyModelConfiguration(), exportSettings: { include_comments: false, include_shape_assertions: false, preferred_binary_format: 'keras' }, futureTrainingConfiguration: { dataset: 'deferred' }, selectedNodeId: null, selectedEdgeId: null, copiedNodes: [], past: [], future: [] })
     store.updateConfiguration({ ...emptyModelConfiguration(), keras: { ...emptyModelConfiguration().keras, compilation: { ...emptyModelConfiguration().keras.compilation, optimizer: { id: 'sgd', parameters: {} } } } })
     expect(store.toGraph().export_settings.include_comments).toBe(false)
     expect(store.toGraph().future_training_configuration).toEqual({ dataset: 'deferred' })
@@ -431,7 +440,7 @@ describe('neutral graph editor store', () => {
       futureTrainingConfiguration: {},
       selectedNodeId: null,
       selectedEdgeId: null,
-      copiedNodeIds: [],
+      copiedNodes: [],
       past: [],
       future: [],
     })
@@ -475,7 +484,7 @@ describe('neutral graph editor store', () => {
       futureTrainingConfiguration: {},
       selectedNodeId: null,
       selectedEdgeId: null,
-      copiedNodeIds: [],
+      copiedNodes: [],
       past: [],
       future: [],
     })
@@ -653,7 +662,7 @@ describe('neutral graph editor store', () => {
       futureTrainingConfiguration: {},
       selectedNodeId: null,
       selectedEdgeId: null,
-      copiedNodeIds: [],
+      copiedNodes: [],
       past: [],
       future: [],
     })
@@ -662,6 +671,47 @@ describe('neutral graph editor store', () => {
     expect(store.edges()).toEqual([])
     expect(store.outputBindings()).toEqual([])
     expect(store.updateNode('split', { parameters: { sections: 0 } })).toBe(false)
+  })
+
+  it('prunes connections and outputs on ports removed by a parameter reset', () => {
+    const splitManifest = {
+      ...manifest,
+      id: 'merge.split',
+      parameters: [{ id: 'sections', display_name: 'Sections', type: 'integer' as const, default: 2, required: true, constraints: { min: 1, max: 4 }, options: [], description: '' }],
+      outputs: [{
+        ...manifest.outputs[0],
+        id: 'output',
+        cardinality: { kind: 'parameter' as const, parameter_id: 'sections', minimum: 1, maximum: 4, id_pattern: 'output_{index}', display_name_pattern: 'Output {index}' },
+      }],
+    }
+    const splitNode: EditorNode = { ...node('split'), data: { ...node('split').data, manifest: splitManifest, parameters: { sections: 3 }, label: 'Split' } }
+    const kept = { id: 'kept', source: 'split', sourceHandle: 'output_1', target: 'target', targetHandle: 'input', type: 'bezier' as const }
+    const removed = { ...kept, id: 'removed', sourceHandle: 'output_2' }
+    store = new GraphEditorStore()
+    store.nodes.set([splitNode, node('target')])
+    store.edges.set([kept, removed])
+    store.outputBindings.set([{ node_id: 'split', port_id: 'output_2' }])
+
+    store.resetParameters('split')
+    expect(store.edges()).toEqual([kept])
+    expect(store.outputBindings()).toEqual([])
+    store.undo()
+    expect(store.edges()).toEqual([kept, removed])
+    expect(store.outputBindings()).toEqual([{ node_id: 'split', port_id: 'output_2' }])
+  })
+
+  it('pastes a copied node after its source is deleted, unlocked and offset from the previous paste', () => {
+    store = new GraphEditorStore()
+    store.nodes.set([{ ...node('source'), position: { x: 0, y: 0 }, locked: true }])
+    store.selectNode('source')
+    store.copySelected()
+    store.deleteSelected()
+    store.copySelected()
+
+    expect(store.pasteCopied()).toBe(true)
+    expect(store.pasteCopied()).toBe(true)
+    expect(store.nodes().map((item) => item.position)).toEqual([{ x: 32, y: 32 }, { x: 64, y: 64 }])
+    expect(store.nodes().every((item) => !item.locked && item.id !== 'source')).toBe(true)
   })
 
   it('allows output fan-out and supported multi-input connections', () => {
@@ -718,7 +768,7 @@ describe('neutral graph editor store', () => {
     expect(validateGraphConnection(nodes, edges, connection)).toMatchObject({ valid: false, reason: 'cycle' })
 
     store = new GraphEditorStore()
-    store.restoreEditorSession({ nodes, edges, outputBindings: [], modelConfiguration: emptyModelConfiguration(), exportSettings: { include_comments: true, include_shape_assertions: true, preferred_binary_format: 'keras' }, futureTrainingConfiguration: {}, selectedNodeId: null, selectedEdgeId: null, copiedNodeIds: [], past: [], future: [] })
+    store.restoreEditorSession({ nodes, edges, outputBindings: [], modelConfiguration: emptyModelConfiguration(), exportSettings: { include_comments: true, include_shape_assertions: true, preferred_binary_format: 'keras' }, futureTrainingConfiguration: {}, selectedNodeId: null, selectedEdgeId: null, copiedNodes: [], past: [], future: [] })
     const pastLength = store.past().length
     const result = store.connect(connection)
     expect(result).toMatchObject({ valid: false, reason: 'cycle' })
@@ -748,7 +798,7 @@ describe('neutral graph editor store', () => {
       futureTrainingConfiguration: {},
       selectedNodeId: null,
       selectedEdgeId: null,
-      copiedNodeIds: [],
+      copiedNodes: [],
       past: [],
       future: [],
     })
@@ -801,7 +851,7 @@ describe('neutral graph editor store', () => {
       futureTrainingConfiguration: {},
       selectedNodeId: null,
       selectedEdgeId: null,
-      copiedNodeIds: [],
+      copiedNodes: [],
       past: [],
       future: [],
     })
@@ -831,7 +881,7 @@ describe('neutral graph editor store', () => {
       futureTrainingConfiguration: {},
       selectedNodeId: null,
       selectedEdgeId: null,
-      copiedNodeIds: [],
+      copiedNodes: [],
       past: [],
       future: [],
     })
@@ -863,7 +913,7 @@ describe('neutral graph editor store', () => {
       futureTrainingConfiguration: {},
       selectedNodeId: null,
       selectedEdgeId: null,
-      copiedNodeIds: [],
+      copiedNodes: [],
       past: [],
       future: [],
     })
