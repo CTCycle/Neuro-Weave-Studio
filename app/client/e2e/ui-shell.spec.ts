@@ -741,7 +741,7 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo } from '
           { name: 'dataset-split', path: ({ datasetId }) => `/datasets/${datasetId}/split`, ready: 'nw-dataset-split-page' },
           { name: 'training', path: () => '/training', ready: 'nw-training-page' },
           { name: 'environment', path: () => '/environment', ready: 'nw-environment-page' },
-          { name: 'metrics', path: () => '/metrics', ready: 'nw-metrics-page' },
+          { name: 'metrics', path: () => '/metrics', ready: 'nw-metrics-page .metrics-page' },
           { name: 'settings', path: () => '/settings', ready: 'nw-settings-page' },
         ]
         const viewports = [
