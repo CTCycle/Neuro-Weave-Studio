@@ -843,6 +843,11 @@ def build_model(
             hidden_dimension = int(source_dimension) * int(params.get("ffn_multiplier", 4))
             pre_norm = bool(params.get("pre_norm", True))
             base_kwargs = _base_layer_kwargs(params)
+            self_mask = (
+                CausalAttentionMask(name=f"{node.id}_causal_mask")(query)
+                if params.get("causal", False)
+                else None
+            )
             for index in range(int(params.get("layers", 1))):
                 suffix = f"_{index + 1}"
                 self_norm = layers.LayerNormalization(
@@ -861,7 +866,7 @@ def build_model(
                     dropout=params.get("dropout", 0.0),
                     **base_kwargs,
                     name=f"{node.id}{suffix}_self_attention",
-                )(self_input, self_input)
+                )(self_input, self_input, attention_mask=self_mask)
                 self_residual = layers.Add(name=f"{node.id}{suffix}_self_residual")(
                     [current, self_attention]
                 )

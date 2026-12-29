@@ -1101,6 +1101,10 @@ class NativeJaxSourceExporter(SourceExporter):
                 if float(params.get("dropout", 0.0)) != 0.0:
                     raise ValueError("Native JAX transformer blocks support dropout=0 only")
                 current = query
+                self_mask = ""
+                if definition == "transformer.decoder_block" and params.get("causal", False):
+                    lines.append(f"        {name}_causal_mask = _causal_mask({query})")
+                    self_mask = f", {name}_causal_mask"
                 for layer_index in range(layer_count):
                     prefix = f"{name}_layer{layer_index}"
                     if definition in {"transformer.encoder_block", "transformer.stack"}:
@@ -1154,7 +1158,7 @@ class NativeJaxSourceExporter(SourceExporter):
                             f"        {prefix}_self_value = nn.Dense(features={heads * key_dimension}, name={prefix + '_self_value'!r})({self_input})"
                         )
                         lines.append(
-                            f"        {prefix}_self_attended = _scaled_dot_product_attention({prefix}_self_query, {prefix}_self_key, {prefix}_self_value, {heads}, {key_dimension}, {key_dimension})"
+                            f"        {prefix}_self_attended = _scaled_dot_product_attention({prefix}_self_query, {prefix}_self_key, {prefix}_self_value, {heads}, {key_dimension}, {key_dimension}{self_mask})"
                         )
                         lines.append(
                             f"        {prefix}_self_attention = nn.Dense(features={query_dimension}, name={prefix + '_self_output'!r})({prefix}_self_attended)"

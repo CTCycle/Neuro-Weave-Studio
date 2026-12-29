@@ -10704,6 +10704,28 @@
         "framework_default": true,
         "editor_default": true,
         "scope": "authoring"
+      },
+      {
+        "id": "causal",
+        "display_name": "Causal self-attention",
+        "type": "boolean",
+        "default": false,
+        "required": false,
+        "constraints": {},
+        "options": [],
+        "description": "Let each query position attend only to itself and to earlier query positions. Attention to the context is not restricted.",
+        "group": "Behavior",
+        "nullable": false,
+        "ui": {
+          "control": "boolean"
+        },
+        "value_schema": null,
+        "visible_when": {},
+        "enabled_when": {},
+        "required_when": {},
+        "framework_default": false,
+        "editor_default": false,
+        "scope": "authoring"
       }
     ],
     "transformer.feed_forward": [

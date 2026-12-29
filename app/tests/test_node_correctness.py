@@ -341,6 +341,7 @@ for pre_norm in (True, False):
             ("transformer.encoder_block", block, [[5, 8]]),
             ("transformer.stack", block, [[5, 8]]),
             ("transformer.decoder_block", block, [[5, 8], [3, 6]]),
+            ("transformer.decoder_block", {**block, "causal": True}, [[5, 8], [3, 6]]),
         ]
     )
 CASES.extend(
@@ -615,19 +616,7 @@ def test_native_causal_attention_matches_reference(backend: ExecutionBackend) ->
 ###############################################################################
 def test_exported_keras_causal_attention_survives_save_and_reload(tmp_path: Path) -> None:
     keras: Any = pytest.importorskip("keras")
-    catalog = get_node_catalog()
-    graph = _graph("attention.causal_self", CAUSAL, [[5, 8], [5]])
-    summaries = ValidationService(catalog).validate(graph, ExecutionBackend.JAX, True)
-    ir = compile_to_ir(
-        graph,
-        ExecutionBackend.JAX,
-        True,
-        catalog,
-        shape_summaries=summaries.shape_summaries,
-    )
-    namespace: dict[str, Any] = {"__name__": "generated"}
-    exec(KerasSourceExporter().generate(graph, ir, catalog), namespace)
-    model = namespace["build_model"]()
+    model = _generated_keras_model(_graph("attention.causal_self", CAUSAL, [[5, 8], [5]]))
     weights = _causal_weights()
     model.set_weights(weights)
     model.save(tmp_path / "model.keras")
@@ -641,6 +630,98 @@ def test_exported_keras_causal_attention_survives_save_and_reload(tmp_path: Path
     np.testing.assert_allclose(
         output, _causal_reference(query, keep, weights), rtol=1e-3, atol=1e-4
     )
+
+
+###############################################################################
+def _generated_keras_model(graph: ModelGraph) -> Any:
+    catalog = get_node_catalog()
+    summaries = ValidationService(catalog).validate(graph, ExecutionBackend.JAX, True)
+    assert summaries.valid, summaries.diagnostics
+    ir = compile_to_ir(
+        graph,
+        ExecutionBackend.JAX,
+        True,
+        catalog,
+        shape_summaries=summaries.shape_summaries,
+    )
+    namespace: dict[str, Any] = {"__name__": "generated"}
+    exec(KerasSourceExporter().generate(graph, ir, catalog), namespace)
+    return namespace["build_model"]()
+
+
+###############################################################################
+def _random_weight(shape: Any, generator: np.random.Generator) -> np.ndarray:
+    return generator.normal(size=tuple(int(item) for item in shape)).astype("float32")
+
+
+###############################################################################
+def _assert_decoder_visibility(run: Callable[[list[np.ndarray]], np.ndarray], causal: bool) -> None:
+    query, context = _inputs("transformer.decoder_block", [[5, 8], [3, 6]])
+    generator = np.random.default_rng(13)
+    later_query, later_context = query.copy(), context.copy()
+    later_query[:, -1] = generator.normal(size=query[:, -1].shape)
+    later_context[:, -1] = generator.normal(size=context[:, -1].shape)
+
+    expected = run([query, context])
+    query_change = np.abs(run([later_query, context]) - expected).max(axis=(0, 2))
+    context_change = np.abs(run([query, later_context]) - expected).max(axis=(0, 2))
+
+    assert (query_change[:-1] < 1e-5).all() if causal else (query_change[:-1] > 1e-3).all()
+    assert query_change[-1] > 1e-3
+    assert (context_change > 1e-3).all()
+
+
+DECODER = {"num_heads": 2, "key_dim": 3, "layers": 2, "ffn_multiplier": 2}
+
+
+###############################################################################
+@pytest.mark.parametrize("pre_norm", [True, False])
+@pytest.mark.parametrize("causal", [True, False])
+@pytest.mark.parametrize("source", ["runtime", "generated"])
+def test_keras_decoder_block_hides_later_positions_only_when_causal(
+    source: str, causal: bool, pre_norm: bool
+) -> None:
+    keras: Any = pytest.importorskip("keras")
+    parameters = {**DECODER, "causal": causal, "pre_norm": pre_norm}
+    graph = _graph("transformer.decoder_block", parameters, [[5, 8], [3, 6]])
+    if source == "runtime":
+        model = importlib.import_module("models.keras_worker").build_model(graph)
+    else:
+        model = _generated_keras_model(graph)
+    generator = np.random.default_rng(11)
+    for variable in model.weights:
+        if "seed" not in variable.path:
+            variable.assign(_random_weight(variable.shape, generator))
+
+    def run(inputs: list[np.ndarray]) -> np.ndarray:
+        result = model([keras.ops.convert_to_tensor(value) for value in inputs], training=False)
+        return _to_numpy(result[0] if isinstance(result, (list, tuple)) else result)
+
+    _assert_decoder_visibility(run, causal)
+
+
+###############################################################################
+@pytest.mark.parametrize("pre_norm", [True, False])
+@pytest.mark.parametrize("causal", [True, False])
+@pytest.mark.parametrize("backend", native_parity_backends())
+def test_native_decoder_block_hides_later_positions_only_when_causal(
+    backend: ExecutionBackend, causal: bool, pre_norm: bool
+) -> None:
+    require_backend(backend)
+    parameters = {**DECODER, "causal": causal, "pre_norm": pre_norm}
+    graph = _graph("transformer.decoder_block", parameters, [[5, 8], [3, 6]])
+
+    def run(inputs: list[np.ndarray]) -> np.ndarray:
+        handle = _native_handle(backend, graph, inputs)
+        generator = np.random.default_rng(11)
+        weights = {
+            name: _random_weight(variable.shape, generator)
+            for name, variable in _native_variables(handle).items()
+        }
+        _assign_native(handle, weights)
+        return _to_numpy(forward_native(handle)[0])
+
+    _assert_decoder_visibility(run, causal)
 
 
 ###############################################################################

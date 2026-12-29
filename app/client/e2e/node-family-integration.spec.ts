@@ -3392,6 +3392,7 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo, type Lo
         layers: /Layers/i,
         ffn_multiplier: /Feed-forward multiplier/i,
         pre_norm: /Pre-normalization/i,
+        causal: /Causal self-attention/i,
       }
       for (const [id, value] of Object.entries(parameters)) {
         const displayName = displayNames[id]
@@ -3628,6 +3629,20 @@ import { expect, test, type APIRequestContext, type Page, type TestInfo, type Lo
         parameterCount: 1200,
         nodeCount: 3,
         edgeCount: 2,
+        kerasEnabled: false,
+        worker: { api: 'native', backend: 'pytorch', device_id: 'cpu' },
+      },
+      {
+        name: 'nw-t3-07-causal-decoder-native-pytorch',
+        catalogNode: 'Transformer Decoder Block',
+        definitionId: 'transformer.decoder_block',
+        kind: 'decoder',
+        parameters: { num_heads: 2, key_dim: 4, layers: 1, dropout: 0, ffn_multiplier: 2, pre_norm: true, causal: true },
+        staticOutputShape: [null, 5, 8],
+        runtimeOutputShape: [1, 5, 8],
+        parameterCount: 904,
+        nodeCount: 4,
+        edgeCount: 3,
         kerasEnabled: false,
         worker: { api: 'native', backend: 'pytorch', device_id: 'cpu' },
       },

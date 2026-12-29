@@ -472,7 +472,14 @@ class KerasSourceExporter(SourceExporter):
                     "        return {**super().get_config(), 'sequence_length': self.sequence_length, 'feature_dim': self.feature_dim}",
                 ]
             )
-        if any(node.definition_id == "attention.causal_self" for node in graph.nodes):
+        if any(
+            node.definition_id == "attention.causal_self"
+            or (
+                node.definition_id == "transformer.decoder_block"
+                and node.parameters.get("causal", False)
+            )
+            for node in graph.nodes
+        ):
             lines.extend(
                 [
                     "",
@@ -1545,6 +1552,13 @@ class KerasSourceExporter(SourceExporter):
                 activation = parameters.get("activation", "gelu")
                 multiplier = int(parameters.get("ffn_multiplier", 4))
                 pre_norm = bool(parameters.get("pre_norm", True))
+                self_mask = ""
+                if parameters.get("causal", False):
+                    mask_name = f"{node.id}_causal_mask"
+                    lines.append(
+                        f"    {variable}_mask = CausalAttentionMask(name={mask_name!r})({query})"
+                    )
+                    self_mask = f", attention_mask={variable}_mask"
                 for index in range(int(parameters.get("layers", 1))):
                     suffix = f"_{index + 1}"
                     self_attention = f"{variable}_self_attention_{index + 1}"
@@ -1626,7 +1640,7 @@ class KerasSourceExporter(SourceExporter):
                         lines.extend(
                             [
                                 f"    {self_input} = layers.LayerNormalization({norm_self_kwargs})({current})",
-                                f"    {self_attention} = layers.MultiHeadAttention({attention_kwargs})({self_input}, {self_input})",
+                                f"    {self_attention} = layers.MultiHeadAttention({attention_kwargs})({self_input}, {self_input}{self_mask})",
                                 f"    {self_residual} = layers.Add(name={node.id + suffix + '_self_residual'!r})([{current}, {self_attention}])",
                                 f"    {current_self} = {self_residual}",
                             ]
@@ -1634,7 +1648,7 @@ class KerasSourceExporter(SourceExporter):
                     else:
                         lines.extend(
                             [
-                                f"    {self_attention} = layers.MultiHeadAttention({attention_kwargs})({current}, {current})",
+                                f"    {self_attention} = layers.MultiHeadAttention({attention_kwargs})({current}, {current}{self_mask})",
                                 f"    {self_residual} = layers.Add(name={node.id + suffix + '_self_residual'!r})([{current}, {self_attention}])",
                                 f"    {current_self} = layers.LayerNormalization({norm_self_kwargs})({self_residual})",
                             ]

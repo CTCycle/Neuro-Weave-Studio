@@ -1802,6 +1802,10 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                 key_dimension = int(params.get("key_dim", 64))
                 activation = str(params.get("activation", "gelu"))
                 pre_norm = bool(params.get("pre_norm", True))
+                self_mask = ""
+                if definition == "transformer.decoder_block" and params.get("causal", False):
+                    lines.append(f"        {name}_causal_mask = _causal_mask({query})")
+                    self_mask = f", {name}_causal_mask"
                 for layer_index in range(layer_count):
                     prefix = f"{name}_layer{layer_index}"
                     if definition in {"transformer.encoder_block", "transformer.stack"}:
@@ -1834,7 +1838,7 @@ class NativeTensorFlowSourceExporter(SourceExporter):
                             lines.append(f"        {self_input} = {current}")
                         self_attention = f"{prefix}_self_attention"
                         lines.append(
-                            f"        {self_attention} = _multi_head_attention({self_input}, {self_input}, self.{prefix}_self_query_kernel, self.{prefix}_self_query_bias, self.{prefix}_self_key_kernel, self.{prefix}_self_key_bias, self.{prefix}_self_value_kernel, self.{prefix}_self_value_bias, self.{prefix}_self_output_kernel, self.{prefix}_self_output_bias, {heads}, {key_dimension}, {key_dimension}, None)"
+                            f"        {self_attention} = _multi_head_attention({self_input}, {self_input}, self.{prefix}_self_query_kernel, self.{prefix}_self_query_bias, self.{prefix}_self_key_kernel, self.{prefix}_self_key_bias, self.{prefix}_self_value_kernel, self.{prefix}_self_value_bias, self.{prefix}_self_output_kernel, self.{prefix}_self_output_bias, {heads}, {key_dimension}, {key_dimension}, None{self_mask})"
                         )
                         self_residual = f"{prefix}_self_residual"
                         lines.append(f"        {self_residual} = {current} + {self_attention}")
