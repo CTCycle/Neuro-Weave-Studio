@@ -20,6 +20,16 @@ def adjacency(graph: ModelGraph) -> dict[str, list[str]]:
 
 ###############################################################################
 def topological_order(graph: ModelGraph) -> list[str]:
+    ordered = acyclic_order(graph)
+    if len(ordered) != len({node.id for node in graph.nodes}):
+        raise ValueError("Graph contains a cycle")
+    return ordered
+
+
+###############################################################################
+def acyclic_order(graph: ModelGraph) -> list[str]:
+    """Return nodes in execution order, without those in or after a cycle."""
+
     node_ids = {node.id for node in graph.nodes}
     indegree = {node_id: 0 for node_id in node_ids}
     outgoing: dict[str, list[str]] = defaultdict(list)
@@ -36,8 +46,6 @@ def topological_order(graph: ModelGraph) -> list[str]:
             indegree[target] -= 1
             if indegree[target] == 0:
                 queue.append(target)
-    if len(ordered) != len(node_ids):
-        raise ValueError("Graph contains a cycle")
     return ordered
 
 

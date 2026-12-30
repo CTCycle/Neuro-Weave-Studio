@@ -11,7 +11,8 @@ from common.catalogs.defaults import graph_with_default_parameters
 from common.catalogs.loader import NodeCatalog
 from domain.convolution import transposed_output_size
 from domain.enums import DataType, ExecutionBackend
-from domain.graph import ModelGraph, ShapeSummary
+from domain.graph import ModelGraph, NodeInstance, ShapeSummary
+from domain.manifests import NodeManifest
 from domain.ports import materialized_outputs
 from domain.tensor import Dimension, TensorSpec
 from validation.graph_utils import ordered_incoming_edges, topological_order
@@ -686,6 +687,7 @@ def _operation_shape(
         resolved: list[int | None] = [
             None if dimension == -1 else int(dimension) for dimension in target_dimensions
         ]
+        _require_batch_dimension(source, "Reshape")
         source_dimensions = source.shape[1:]
         known_source = [dimension for dimension in source_dimensions if isinstance(dimension, int)]
         if len(known_source) == len(source_dimensions):
@@ -732,6 +734,7 @@ def _operation_shape(
             dtype=source.dtype,
         )
     if behavior == "flatten":
+        _require_batch_dimension(source, "Flatten")
         dimensions = source.shape[1:]
         known_dimensions = [dimension for dimension in dimensions if isinstance(dimension, int)]
         flat = prod(known_dimensions) if len(known_dimensions) == len(dimensions) else None
@@ -850,761 +853,782 @@ def _operation_shape(
 
 
 ###############################################################################
+def _require_batch_dimension(source: TensorSpec, label: str) -> None:
+    if not source.shape:
+        raise ShapeInferenceError(f"{label} requires a batch dimension; the input is a scalar")
+
+
+###############################################################################
 def infer_shapes(
     graph: ModelGraph,
     catalog: NodeCatalog,
     execution_backend: ExecutionBackend | None = None,
     keras_enabled: bool = True,
 ) -> list[ShapeSummary]:
+    summaries, errors = infer_available_shapes(graph, catalog, execution_backend, keras_enabled)
+    for error in errors.values():
+        raise error
+    return summaries
+
+
+###############################################################################
+def infer_available_shapes(
+    graph: ModelGraph,
+    catalog: NodeCatalog,
+    execution_backend: ExecutionBackend | None = None,
+    keras_enabled: bool = True,
+) -> tuple[list[ShapeSummary], dict[str, ValueError]]:
+    """Infer every shape that can be known, with the error of each node that fails.
+
+    Nodes fed by a failing node are skipped: their input is unknown rather than wrong.
+    """
+
     graph = graph_with_default_parameters(graph, catalog)
     nodes = {node.id: node for node in graph.nodes}
-    outputs_by_node: dict[str, dict[str, TensorSpec]] = {}
-    summaries: list[ShapeSummary] = []
+    summaries: dict[str, ShapeSummary] = {}
+    errors: dict[str, ValueError] = {}
+    unknown: set[str] = set()
 
     for node_id in topological_order(graph):
         node = nodes[node_id]
         manifest = catalog.get(node.definition_id, node.definition_version)
+        try:
+            edges = ordered_incoming_edges(graph, node_id, manifest, node.parameters)
+        except ValueError as exc:
+            errors[node_id] = exc
+            unknown.add(node_id)
+            continue
+        if any(edge.source_node_id in unknown for edge in edges):
+            unknown.add(node_id)
+            continue
         input_specs: list[TensorSpec] = []
         input_specs_by_port: dict[str, TensorSpec] = {}
-        for edge in ordered_incoming_edges(graph, node_id, manifest, node.parameters):
-            source_outputs = outputs_by_node.get(edge.source_node_id, {})
-            source_spec = source_outputs.get(edge.source_port_id)
+        for edge in edges:
+            source = summaries.get(edge.source_node_id)
+            source_spec = source.outputs.get(edge.source_port_id) if source is not None else None
             if source_spec is not None:
                 input_specs.append(source_spec)
                 input_specs_by_port[edge.target_port_id] = source_spec
+        try:
+            summaries[node_id] = _infer_node_shape(
+                node, manifest, input_specs, input_specs_by_port, execution_backend, keras_enabled
+            )
+        except ValueError as exc:
+            errors[node_id] = exc
+            unknown.add(node_id)
 
-        rule = manifest.shape_rule.kind
-        parameters = node.parameters
-        output: TensorSpec
-        parameter_count: int | None = 0
-        output_overrides: dict[str, TensorSpec] | None = None
+    return list(summaries.values()), errors
 
-        if manifest.operation is not None:
-            output = _operation_shape(node_id, manifest, input_specs, parameters)
-            parameter_count = 0
-        elif rule == "input":
-            shape = parameters.get("shape", [1])
-            if not isinstance(shape, list):
-                raise ShapeInferenceError("Input shape must be a list")
-            authored_shape = cast(list[Any], shape)
-            if manifest.source_kind == "runtime_input":
-                input_shape = (
-                    authored_shape
-                    if authored_shape and authored_shape[0] is None
-                    else [None, *authored_shape]
-                )
-                if len(input_shape) < 2:
-                    raise ShapeInferenceError(
-                        "Runtime input shape must contain at least one feature dimension"
-                    )
-                if any(
-                    not isinstance(dimension, int | type(None))
-                    or isinstance(dimension, bool)
-                    or (isinstance(dimension, int) and dimension <= 0)
-                    for dimension in input_shape
-                ):
-                    raise ShapeInferenceError(
-                        "Runtime input shape must contain positive dimensions"
-                    )
-                output = TensorSpec(
-                    shape=input_shape,
-                    dtype=parameters.get("dtype", DataType.FLOAT32),
-                )
-            else:
+
+###############################################################################
+def _infer_node_shape(
+    node: NodeInstance,
+    manifest: NodeManifest,
+    input_specs: list[TensorSpec],
+    input_specs_by_port: dict[str, TensorSpec],
+    execution_backend: ExecutionBackend | None,
+    keras_enabled: bool,
+) -> ShapeSummary:
+    node_id = node.id
+    rule = manifest.shape_rule.kind
+    parameters = node.parameters
+    output: TensorSpec
+    parameter_count: int | None = 0
+    output_overrides: dict[str, TensorSpec] | None = None
+
+    if manifest.operation is not None:
+        output = _operation_shape(node_id, manifest, input_specs, parameters)
+        parameter_count = 0
+    elif rule == "input":
+        shape = parameters.get("shape", [1])
+        if not isinstance(shape, list):
+            raise ShapeInferenceError("Input shape must be a list")
+        authored_shape = cast(list[Any], shape)
+        if manifest.source_kind == "runtime_input":
+            input_shape = (
+                authored_shape
+                if authored_shape and authored_shape[0] is None
+                else [None, *authored_shape]
+            )
+            if len(input_shape) < 2:
                 raise ShapeInferenceError(
-                    f"Source node '{node_id}' must use a constant or parameter shape rule"
+                    "Runtime input shape must contain at least one feature dimension"
                 )
-        elif rule in {"constant", "parameter"}:
-            source_shape = _source_shape(parameters.get("shape", [1]), "shape")
-            if rule == "constant":
-                value = parameters.get("value", 0)
-                if not _constant_value_is_broadcastable(value, source_shape):
-                    raise ShapeInferenceError(
-                        "Constant value is not broadcastable to its declared shape"
-                    )
-                parameter_count = 0
-            else:
-                parameter_count = (
-                    prod(source_shape) if bool(parameters.get("trainable", True)) else 0
-                )
+            if any(
+                not isinstance(dimension, int | type(None))
+                or isinstance(dimension, bool)
+                or (isinstance(dimension, int) and dimension <= 0)
+                for dimension in input_shape
+            ):
+                raise ShapeInferenceError("Runtime input shape must contain positive dimensions")
             output = TensorSpec(
-                shape=cast(list[Dimension], source_shape),
+                shape=input_shape,
                 dtype=parameters.get("dtype", DataType.FLOAT32),
             )
-        elif rule == "identity":
-            if not input_specs:
-                raise ShapeInferenceError(f"{node_id} requires an input")
-            source = input_specs[0]
-            if node.definition_id == "conv.padding":
-                output = _spatial_transform(source, parameters, "padding", "pad")
-            elif node.definition_id == "conv.cropping":
-                output = _spatial_transform(source, parameters, "cropping", "crop")
-            elif node.definition_id == "conv.upsampling":
-                output = _upsample_shape(source, parameters)
-            else:
-                output = source
-            if (
-                node.definition_id == "transformer.positional_encoding"
-                and parameters.get("mode") == "learned"
-            ):
-                encoding_shape = source.shape[1:]
-                if any(not isinstance(item, int) for item in encoding_shape):
-                    raise ShapeInferenceError(
-                        "Learned positional encoding requires fixed sequence and feature dimensions"
-                    )
-                parameter_count = prod(cast(list[int], encoding_shape))
-            if node.definition_id == "layer.prelu":
-                alpha_shape = list(source.shape[1:])
-                shared_axes = parameters.get("shared_axes")
-                if shared_axes is not None:
-                    if not isinstance(shared_axes, list):
-                        raise ShapeInferenceError("shared_axes must be a list or null")
-                    for shared_axis in cast(list[Any], shared_axes):
-                        if (
-                            not isinstance(shared_axis, int)
-                            or isinstance(shared_axis, bool)
-                            or shared_axis < 1
-                            or shared_axis >= source.rank
-                        ):
-                            raise ShapeInferenceError("shared_axes must contain non-batch axes")
-                        alpha_shape[shared_axis - 1] = 1
-                integer_alpha_shape = [
-                    dimension for dimension in alpha_shape if isinstance(dimension, int)
-                ]
-                parameter_count = (
-                    prod(integer_alpha_shape)
-                    if len(integer_alpha_shape) == len(alpha_shape)
-                    else None
-                )
-        elif rule == "normalization":
-            if not input_specs:
-                raise ShapeInferenceError(f"{node_id} requires an input")
-            source = input_specs[0]
-            output = source
-            if node.definition_id == "layer.unit_norm":
-                parameter_count = 0
-            else:
-                axes = _normalization_axes(
-                    node.definition_id, parameters, source.rank, execution_backend, keras_enabled
-                )
-                dimensions = [source.shape[axis] for axis in axes]
-                integer_dimensions = [item for item in dimensions if isinstance(item, int)]
-                size = (
-                    prod(integer_dimensions) if len(integer_dimensions) == len(dimensions) else None
-                )
-                if node.definition_id == "layer.group_norm" and size is not None:
-                    groups = _optional_positive_int(parameters, "groups", 32)
-                    if size % groups != 0:
-                        raise ShapeInferenceError(
-                            "Group normalization dimension must be divisible by groups"
-                        )
-                vectors = int(bool(parameters.get("scale", True)))
-                if node.definition_id != "layer.rms_norm":
-                    vectors += int(bool(parameters.get("center", True)))
-                if node.definition_id == "layer.batch_norm":
-                    vectors += 2
-                parameter_count = None if size is None else size * vectors
-        elif rule == "dense":
-            if not input_specs:
-                raise ShapeInferenceError(f"{node_id} requires an input")
-            source = input_specs[0]
-            if source.rank < 1:
-                raise ShapeInferenceError("Dense requires rank >= 1")
-            units = _int_parameter(parameters, "units", 32)
-            input_features = source.shape[-1]
-            output = TensorSpec(shape=[*source.shape[:-1], units], dtype=source.dtype)
-            parameter_count = (
-                input_features * units + (units if parameters.get("use_bias", True) else 0)
-                if isinstance(input_features, int)
-                else None
+        else:
+            raise ShapeInferenceError(
+                f"Source node '{node_id}' must use a constant or parameter shape rule"
             )
-        elif rule == "flatten":
-            if not input_specs:
-                raise ShapeInferenceError(f"{node_id} requires an input")
-            source = input_specs[0]
-            batch = source.shape[0] if source.shape else None
-            dimensions = source.shape[1:] if source.shape else []
-            integer_dimensions = [item for item in dimensions if isinstance(item, int)]
-            flat = prod(integer_dimensions) if len(integer_dimensions) == len(dimensions) else None
-            output = TensorSpec(shape=[batch, flat], dtype=source.dtype)
-        elif rule == "reshape":
-            if not input_specs:
-                raise ShapeInferenceError(f"{node_id} requires an input")
-            target_shape = parameters.get("target_shape", [-1])
-            if not isinstance(target_shape, list):
-                raise ShapeInferenceError("target_shape must be a list")
-            target_dimensions = cast(list[Any], target_shape)
-            if not target_dimensions:
-                raise ShapeInferenceError("target_shape must contain at least one dimension")
-            if sum(dimension == -1 for dimension in target_dimensions) > 1:
-                raise ShapeInferenceError("target_shape can contain at most one inferred dimension")
-            if any(
-                not isinstance(dimension, int)
-                or isinstance(dimension, bool)
-                or dimension == 0
-                or dimension < -1
-                for dimension in target_dimensions
-            ):
+    elif rule in {"constant", "parameter"}:
+        source_shape = _source_shape(parameters.get("shape", [1]), "shape")
+        if rule == "constant":
+            value = parameters.get("value", 0)
+            if not _constant_value_is_broadcastable(value, source_shape):
                 raise ShapeInferenceError(
-                    "target_shape dimensions must be positive integers or one -1"
+                    "Constant value is not broadcastable to its declared shape"
                 )
-            source = input_specs[0]
-            validated_target_dimensions = [int(dimension) for dimension in target_dimensions]
-            resolved_shape: list[int | None] = [
-                None if dimension == -1 else dimension for dimension in validated_target_dimensions
+            parameter_count = 0
+        else:
+            parameter_count = prod(source_shape) if bool(parameters.get("trainable", True)) else 0
+        output = TensorSpec(
+            shape=cast(list[Dimension], source_shape),
+            dtype=parameters.get("dtype", DataType.FLOAT32),
+        )
+    elif rule == "identity":
+        if not input_specs:
+            raise ShapeInferenceError(f"{node_id} requires an input")
+        source = input_specs[0]
+        if node.definition_id == "conv.padding":
+            output = _spatial_transform(source, parameters, "padding", "pad")
+        elif node.definition_id == "conv.cropping":
+            output = _spatial_transform(source, parameters, "cropping", "crop")
+        elif node.definition_id == "conv.upsampling":
+            output = _upsample_shape(source, parameters)
+        else:
+            output = source
+        if (
+            node.definition_id == "transformer.positional_encoding"
+            and parameters.get("mode") == "learned"
+        ):
+            encoding_shape = source.shape[1:]
+            if any(not isinstance(item, int) for item in encoding_shape):
+                raise ShapeInferenceError(
+                    "Learned positional encoding requires fixed sequence and feature dimensions"
+                )
+            parameter_count = prod(cast(list[int], encoding_shape))
+        if node.definition_id == "layer.prelu":
+            alpha_shape = list(source.shape[1:])
+            shared_axes = parameters.get("shared_axes")
+            if shared_axes is not None:
+                if not isinstance(shared_axes, list):
+                    raise ShapeInferenceError("shared_axes must be a list or null")
+                for shared_axis in cast(list[Any], shared_axes):
+                    if (
+                        not isinstance(shared_axis, int)
+                        or isinstance(shared_axis, bool)
+                        or shared_axis < 1
+                        or shared_axis >= source.rank
+                    ):
+                        raise ShapeInferenceError("shared_axes must contain non-batch axes")
+                    alpha_shape[shared_axis - 1] = 1
+            integer_alpha_shape = [
+                dimension for dimension in alpha_shape if isinstance(dimension, int)
             ]
-            if -1 in validated_target_dimensions:
-                source_dimensions = source.shape[1:]
-                known_target = prod(
-                    dimension for dimension in validated_target_dimensions if dimension != -1
-                )
-                integer_source_dimensions: list[int] = [
-                    dimension for dimension in source_dimensions if isinstance(dimension, int)
-                ]
-                if len(integer_source_dimensions) == len(source_dimensions):
-                    source_size = prod(integer_source_dimensions)
-                    if source_size % known_target != 0:
-                        raise ShapeInferenceError(
-                            "target_shape is incompatible with the input element count"
-                        )
-                    resolved_shape[validated_target_dimensions.index(-1)] = (
-                        source_size // known_target
+            parameter_count = (
+                prod(integer_alpha_shape) if len(integer_alpha_shape) == len(alpha_shape) else None
+            )
+    elif rule == "normalization":
+        if not input_specs:
+            raise ShapeInferenceError(f"{node_id} requires an input")
+        source = input_specs[0]
+        output = source
+        if node.definition_id == "layer.unit_norm":
+            parameter_count = 0
+        else:
+            axes = _normalization_axes(
+                node.definition_id, parameters, source.rank, execution_backend, keras_enabled
+            )
+            dimensions = [source.shape[axis] for axis in axes]
+            integer_dimensions = [item for item in dimensions if isinstance(item, int)]
+            size = prod(integer_dimensions) if len(integer_dimensions) == len(dimensions) else None
+            if node.definition_id == "layer.group_norm" and size is not None:
+                groups = _optional_positive_int(parameters, "groups", 32)
+                if size % groups != 0:
+                    raise ShapeInferenceError(
+                        "Group normalization dimension must be divisible by groups"
                     )
-            else:
-                source_dimensions = source.shape[1:]
-                integer_source_dimensions = [
-                    dimension for dimension in source_dimensions if isinstance(dimension, int)
-                ]
-                if len(integer_source_dimensions) == len(source_dimensions):
-                    source_size = prod(integer_source_dimensions)
-                    target_size = prod(validated_target_dimensions)
-                    if source_size != target_size:
-                        raise ShapeInferenceError(
-                            "target_shape is incompatible with the input element count"
-                        )
+            vectors = int(bool(parameters.get("scale", True)))
+            if node.definition_id != "layer.rms_norm":
+                vectors += int(bool(parameters.get("center", True)))
+            if node.definition_id == "layer.batch_norm":
+                vectors += 2
+            parameter_count = None if size is None else size * vectors
+    elif rule == "dense":
+        if not input_specs:
+            raise ShapeInferenceError(f"{node_id} requires an input")
+        source = input_specs[0]
+        if source.rank < 1:
+            raise ShapeInferenceError("Dense requires rank >= 1")
+        units = _int_parameter(parameters, "units", 32)
+        input_features = source.shape[-1]
+        output = TensorSpec(shape=[*source.shape[:-1], units], dtype=source.dtype)
+        parameter_count = (
+            input_features * units + (units if parameters.get("use_bias", True) else 0)
+            if isinstance(input_features, int)
+            else None
+        )
+    elif rule == "flatten":
+        if not input_specs:
+            raise ShapeInferenceError(f"{node_id} requires an input")
+        source = input_specs[0]
+        _require_batch_dimension(source, "Flatten")
+        dimensions = source.shape[1:]
+        integer_dimensions = [item for item in dimensions if isinstance(item, int)]
+        flat = prod(integer_dimensions) if len(integer_dimensions) == len(dimensions) else None
+        output = TensorSpec(shape=[source.shape[0], flat], dtype=source.dtype)
+    elif rule == "reshape":
+        if not input_specs:
+            raise ShapeInferenceError(f"{node_id} requires an input")
+        target_shape = parameters.get("target_shape", [-1])
+        if not isinstance(target_shape, list):
+            raise ShapeInferenceError("target_shape must be a list")
+        target_dimensions = cast(list[Any], target_shape)
+        if not target_dimensions:
+            raise ShapeInferenceError("target_shape must contain at least one dimension")
+        if sum(dimension == -1 for dimension in target_dimensions) > 1:
+            raise ShapeInferenceError("target_shape can contain at most one inferred dimension")
+        if any(
+            not isinstance(dimension, int)
+            or isinstance(dimension, bool)
+            or dimension == 0
+            or dimension < -1
+            for dimension in target_dimensions
+        ):
+            raise ShapeInferenceError("target_shape dimensions must be positive integers or one -1")
+        source = input_specs[0]
+        validated_target_dimensions = [int(dimension) for dimension in target_dimensions]
+        resolved_shape: list[int | None] = [
+            None if dimension == -1 else dimension for dimension in validated_target_dimensions
+        ]
+        if -1 in validated_target_dimensions:
+            source_dimensions = source.shape[1:]
+            known_target = prod(
+                dimension for dimension in validated_target_dimensions if dimension != -1
+            )
+            integer_source_dimensions: list[int] = [
+                dimension for dimension in source_dimensions if isinstance(dimension, int)
+            ]
+            if len(integer_source_dimensions) == len(source_dimensions):
+                source_size = prod(integer_source_dimensions)
+                if source_size % known_target != 0:
+                    raise ShapeInferenceError(
+                        "target_shape is incompatible with the input element count"
+                    )
+                resolved_shape[validated_target_dimensions.index(-1)] = source_size // known_target
+        else:
+            source_dimensions = source.shape[1:]
+            integer_source_dimensions = [
+                dimension for dimension in source_dimensions if isinstance(dimension, int)
+            ]
+            if len(integer_source_dimensions) == len(source_dimensions):
+                source_size = prod(integer_source_dimensions)
+                target_size = prod(validated_target_dimensions)
+                if source_size != target_size:
+                    raise ShapeInferenceError(
+                        "target_shape is incompatible with the input element count"
+                    )
+        _require_batch_dimension(source, "Reshape")
+        output = TensorSpec(
+            shape=[source.shape[0], *resolved_shape],
+            dtype=source.dtype,
+        )
+    elif rule == "repeat":
+        if not input_specs:
+            raise ShapeInferenceError(f"{node_id} requires an input")
+        source = input_specs[0]
+        axis = _normalize_axis(_int_parameter(parameters, "axis", 1), source.rank)
+        repeats = _optional_positive_int(parameters, "repeats", 2)
+        if node.definition_id == "layer.repeat" and axis == 1:
+            if source.rank != 2:
+                raise ShapeInferenceError("Repeat with axis 1 expects a rank-2 input")
             output = TensorSpec(
-                shape=[source.shape[0], *resolved_shape],
+                shape=[source.shape[0], repeats, source.shape[1]],
                 dtype=source.dtype,
             )
-        elif rule == "repeat":
-            if not input_specs:
-                raise ShapeInferenceError(f"{node_id} requires an input")
-            source = input_specs[0]
-            axis = _normalize_axis(_int_parameter(parameters, "axis", 1), source.rank)
-            repeats = _optional_positive_int(parameters, "repeats", 2)
-            if node.definition_id == "layer.repeat" and axis == 1:
-                if source.rank != 2:
-                    raise ShapeInferenceError("Repeat with axis 1 expects a rank-2 input")
-                output = TensorSpec(
-                    shape=[source.shape[0], repeats, source.shape[1]],
-                    dtype=source.dtype,
+        else:
+            shape = list(source.shape)
+            dimension = shape[axis]
+            shape[axis] = int(dimension) * repeats if isinstance(dimension, int) else None
+            output = TensorSpec(shape=shape, dtype=source.dtype)
+    elif rule == "conv_nd":
+        if not input_specs:
+            raise ShapeInferenceError(f"{node_id} requires an input")
+        source = input_specs[0]
+        dimensions = _int_parameter(
+            parameters,
+            "dimensions",
+            _int_parameter(manifest.shape_rule.config, "dimensions", 2),
+        )
+        expected_rank = dimensions + 2
+        if source.rank != expected_rank:
+            raise ShapeInferenceError(f"{manifest.display_name} expects rank {expected_rank}")
+        depthwise = node.definition_id == "conv.depthwise"
+        separable = node.definition_id == "conv.separable"
+        filters = None if depthwise else _int_parameter(parameters, "filters", 32)
+        data_format = str(parameters.get("data_format", "channels_last"))
+        if data_format not in {"channels_last", "channels_first"}:
+            raise ShapeInferenceError("data_format must be channels_last or channels_first")
+        kernel = _spatial_parameter(parameters, "kernel_size", dimensions, [3] * dimensions)
+        strides = _spatial_parameter(parameters, "strides", dimensions, [1] * dimensions)
+        dilation = _spatial_parameter(parameters, "dilation_rate", dimensions, [1] * dimensions)
+        if any(
+            stride > 1 and dilation_rate > 1
+            for stride, dilation_rate in zip(strides, dilation, strict=True)
+        ):
+            raise ShapeInferenceError("Convolution cannot use strides > 1 with dilation_rate > 1")
+        padding = str(parameters.get("padding", "valid"))
+        if padding not in {"same", "valid"}:
+            raise ShapeInferenceError("padding must be 'same' or 'valid'")
+        transposed = node.definition_id == "conv.transposed"
+        output_padding: list[int] | None = None
+        raw_output_padding = parameters.get("output_padding")
+        if transposed and raw_output_padding is not None:
+            if not isinstance(raw_output_padding, list):
+                raise ShapeInferenceError(
+                    f"Parameter 'output_padding' must contain {dimensions} non-negative integers"
                 )
-            else:
-                shape = list(source.shape)
-                dimension = shape[axis]
-                shape[axis] = int(dimension) * repeats if isinstance(dimension, int) else None
-                output = TensorSpec(shape=shape, dtype=source.dtype)
-        elif rule == "conv_nd":
-            if not input_specs:
-                raise ShapeInferenceError(f"{node_id} requires an input")
-            source = input_specs[0]
-            dimensions = _int_parameter(
-                parameters,
-                "dimensions",
-                _int_parameter(manifest.shape_rule.config, "dimensions", 2),
-            )
-            expected_rank = dimensions + 2
-            if source.rank != expected_rank:
-                raise ShapeInferenceError(f"{manifest.display_name} expects rank {expected_rank}")
-            depthwise = node.definition_id == "conv.depthwise"
-            separable = node.definition_id == "conv.separable"
-            filters = None if depthwise else _int_parameter(parameters, "filters", 32)
-            data_format = str(parameters.get("data_format", "channels_last"))
-            if data_format not in {"channels_last", "channels_first"}:
-                raise ShapeInferenceError("data_format must be channels_last or channels_first")
-            kernel = _spatial_parameter(parameters, "kernel_size", dimensions, [3] * dimensions)
-            strides = _spatial_parameter(parameters, "strides", dimensions, [1] * dimensions)
-            dilation = _spatial_parameter(parameters, "dilation_rate", dimensions, [1] * dimensions)
-            if any(
-                stride > 1 and dilation_rate > 1
-                for stride, dilation_rate in zip(strides, dilation, strict=True)
+            padding_items = cast(list[object], raw_output_padding)
+            if len(padding_items) != dimensions or any(
+                not isinstance(item, int) or isinstance(item, bool) or item < 0
+                for item in padding_items
             ):
                 raise ShapeInferenceError(
-                    "Convolution cannot use strides > 1 with dilation_rate > 1"
+                    f"Parameter 'output_padding' must contain {dimensions} non-negative integers"
                 )
-            padding = str(parameters.get("padding", "valid"))
-            if padding not in {"same", "valid"}:
-                raise ShapeInferenceError("padding must be 'same' or 'valid'")
-            transposed = node.definition_id == "conv.transposed"
-            output_padding: list[int] | None = None
-            raw_output_padding = parameters.get("output_padding")
-            if transposed and raw_output_padding is not None:
-                if not isinstance(raw_output_padding, list):
-                    raise ShapeInferenceError(
-                        f"Parameter 'output_padding' must contain {dimensions} non-negative integers"
-                    )
-                padding_items = cast(list[object], raw_output_padding)
-                if len(padding_items) != dimensions or any(
-                    not isinstance(item, int) or isinstance(item, bool) or item < 0
-                    for item in padding_items
-                ):
-                    raise ShapeInferenceError(
-                        f"Parameter 'output_padding' must contain {dimensions} non-negative integers"
-                    )
-                output_padding = list(cast(list[int], padding_items))
-                if any(
-                    item >= stride for item, stride in zip(output_padding, strides, strict=True)
-                ):
-                    raise ShapeInferenceError(
-                        "output_padding must be smaller than the corresponding stride"
-                    )
-            shape = list(source.shape)
-            channel_index = dimensions + 1 if data_format == "channels_last" else 1
-            spatial_indices = (
-                list(range(1, dimensions + 1))
-                if data_format == "channels_last"
-                else list(range(2, dimensions + 2))
+            output_padding = list(cast(list[int], padding_items))
+            if any(item >= stride for item, stride in zip(output_padding, strides, strict=True)):
+                raise ShapeInferenceError(
+                    "output_padding must be smaller than the corresponding stride"
+                )
+        shape = list(source.shape)
+        channel_index = dimensions + 1 if data_format == "channels_last" else 1
+        spatial_indices = (
+            list(range(1, dimensions + 1))
+            if data_format == "channels_last"
+            else list(range(2, dimensions + 2))
+        )
+        input_channels = shape[channel_index]
+        depth_multiplier = 1
+        if depthwise:
+            depth_multiplier = _optional_positive_int(parameters, "depth_multiplier", 1)
+            groups = input_channels if isinstance(input_channels, int) else None
+            output_channels = (
+                input_channels * depth_multiplier if isinstance(input_channels, int) else None
             )
-            input_channels = shape[channel_index]
-            depth_multiplier = 1
-            if depthwise:
-                depth_multiplier = _optional_positive_int(parameters, "depth_multiplier", 1)
-                groups = input_channels if isinstance(input_channels, int) else None
-                output_channels = (
-                    input_channels * depth_multiplier if isinstance(input_channels, int) else None
+        else:
+            groups = _optional_positive_int(parameters, "groups", 1)
+            output_channels = filters
+            if isinstance(input_channels, int):
+                if input_channels % groups != 0:
+                    raise ShapeInferenceError("Input channels must be divisible by groups")
+                if filters is not None and filters % groups != 0:
+                    raise ShapeInferenceError("Filters must be divisible by groups")
+        for position, index in enumerate(spatial_indices):
+            size = shape[index]
+            if transposed and isinstance(size, int):
+                shape[index] = transposed_output_size(
+                    size,
+                    kernel=kernel[position],
+                    stride=strides[position],
+                    dilation=dilation[position],
+                    padding=padding,
+                    output_padding=None if output_padding is None else output_padding[position],
                 )
-            else:
-                groups = _optional_positive_int(parameters, "groups", 1)
-                output_channels = filters
-                if isinstance(input_channels, int):
-                    if input_channels % groups != 0:
-                        raise ShapeInferenceError("Input channels must be divisible by groups")
-                    if filters is not None and filters % groups != 0:
-                        raise ShapeInferenceError("Filters must be divisible by groups")
-            for position, index in enumerate(spatial_indices):
-                size = shape[index]
-                if transposed and isinstance(size, int):
-                    shape[index] = transposed_output_size(
-                        size,
-                        kernel=kernel[position],
-                        stride=strides[position],
-                        dilation=dilation[position],
-                        padding=padding,
-                        output_padding=None if output_padding is None else output_padding[position],
-                    )
-                    if (
-                        execution_backend == ExecutionBackend.TENSORFLOW
-                        and keras_enabled
-                        and _convolution_size(
-                            shape[index],
-                            kernel=kernel[position],
-                            stride=strides[position],
-                            dilation=dilation[position],
-                            padding=padding,
-                        )
-                        != size
-                    ):
-                        raise ShapeInferenceError(
-                            "Keras on TensorFlow cannot produce this size; leave output_padding "
-                            "empty or change it"
-                        )
-                else:
-                    shape[index] = _convolution_size(
-                        size,
+                if (
+                    execution_backend == ExecutionBackend.TENSORFLOW
+                    and keras_enabled
+                    and _convolution_size(
+                        shape[index],
                         kernel=kernel[position],
                         stride=strides[position],
                         dilation=dilation[position],
                         padding=padding,
                     )
-            shape[channel_index] = output_channels
-            output = TensorSpec(shape=shape, dtype=source.dtype)
-            kernel_elements = prod(kernel)
-            if isinstance(input_channels, int) and output_channels is not None:
-                if depthwise:
-                    parameter_count = kernel_elements * input_channels * depth_multiplier
-                    if parameters.get("use_bias", True):
-                        parameter_count += output_channels
-                elif separable:
-                    depth_multiplier = _optional_positive_int(parameters, "depth_multiplier", 1)
-                    depth_channels = input_channels * depth_multiplier
-                    parameter_count = (
-                        kernel_elements * depth_channels + depth_channels * output_channels
+                    != size
+                ):
+                    raise ShapeInferenceError(
+                        "Keras on TensorFlow cannot produce this size; leave output_padding "
+                        "empty or change it"
                     )
-                    if parameters.get("use_bias", True):
-                        parameter_count += output_channels
-                else:
-                    assert groups is not None
-                    parameter_count = kernel_elements * (input_channels // groups) * output_channels
-                    if parameters.get("use_bias", True):
-                        parameter_count += output_channels
             else:
-                parameter_count = None
-        elif rule == "pool_nd":
-            if not input_specs:
-                raise ShapeInferenceError(f"{node_id} requires an input")
-            source = input_specs[0]
-            dimensions = _int_parameter(manifest.shape_rule.config, "dimensions", 2)
-            expected_rank = dimensions + 2
-            if source.rank != expected_rank:
-                raise ShapeInferenceError(f"{manifest.display_name} expects rank {expected_rank}")
-            pool_size = _spatial_parameter(parameters, "pool_size", dimensions, [2] * dimensions)
-            strides = _spatial_parameter(parameters, "strides", dimensions, pool_size)
-            padding = str(parameters.get("padding", "valid"))
-            if padding not in {"same", "valid"}:
-                raise ShapeInferenceError("padding must be 'same' or 'valid'")
-            data_format = str(parameters.get("data_format", "channels_last"))
-            if data_format not in {"channels_last", "channels_first"}:
-                raise ShapeInferenceError("data_format must be channels_last or channels_first")
-            spatial_indices = (
-                list(range(1, dimensions + 1))
-                if data_format == "channels_last"
-                else list(range(2, dimensions + 2))
-            )
-            shape = list(source.shape)
-            for index, kernel_size, stride in zip(spatial_indices, pool_size, strides, strict=True):
                 shape[index] = _convolution_size(
-                    shape[index],
-                    kernel=kernel_size,
-                    stride=stride,
-                    dilation=1,
+                    size,
+                    kernel=kernel[position],
+                    stride=strides[position],
+                    dilation=dilation[position],
                     padding=padding,
                 )
-            output = TensorSpec(shape=shape, dtype=source.dtype)
-            parameter_count = 0
-        elif rule == "global_pool_nd":
-            if not input_specs:
-                raise ShapeInferenceError(f"{node_id} requires an input")
-            source = input_specs[0]
-            dimensions = _int_parameter(manifest.shape_rule.config, "dimensions", 2)
-            expected_rank = dimensions + 2
-            if source.rank != expected_rank:
-                raise ShapeInferenceError(f"{manifest.display_name} expects rank {expected_rank}")
-            data_format = str(parameters.get("data_format", "channels_last"))
-            if data_format not in {"channels_last", "channels_first"}:
-                raise ShapeInferenceError("data_format must be channels_last or channels_first")
-            channel_index = dimensions + 1 if data_format == "channels_last" else 1
-            if bool(parameters.get("keepdims", False)):
-                shape = list(source.shape)
-                spatial_indices = (
-                    list(range(1, dimensions + 1))
-                    if data_format == "channels_last"
-                    else list(range(2, dimensions + 2))
+        shape[channel_index] = output_channels
+        output = TensorSpec(shape=shape, dtype=source.dtype)
+        kernel_elements = prod(kernel)
+        if isinstance(input_channels, int) and output_channels is not None:
+            if depthwise:
+                parameter_count = kernel_elements * input_channels * depth_multiplier
+                if parameters.get("use_bias", True):
+                    parameter_count += output_channels
+            elif separable:
+                depth_multiplier = _optional_positive_int(parameters, "depth_multiplier", 1)
+                depth_channels = input_channels * depth_multiplier
+                parameter_count = (
+                    kernel_elements * depth_channels + depth_channels * output_channels
                 )
-                for index in spatial_indices:
-                    shape[index] = 1
-                output = TensorSpec(shape=shape, dtype=source.dtype)
+                if parameters.get("use_bias", True):
+                    parameter_count += output_channels
             else:
-                output = TensorSpec(
-                    shape=[source.shape[0], source.shape[channel_index]],
-                    dtype=source.dtype,
-                )
-            parameter_count = 0
-        elif rule == "recurrent":
-            if not input_specs:
-                raise ShapeInferenceError(f"{node_id} requires an input")
-            source = input_specs[0]
-            if source.rank != 3:
-                raise ShapeInferenceError("Recurrent layers require rank 3: batch, time, features")
-            units = _int_parameter(parameters, "units", 64)
-            return_sequences = bool(parameters.get("return_sequences", False))
-            cell = {"recurrent.simple_rnn": "simple_rnn", "recurrent.gru": "gru"}.get(
-                node.definition_id,
-                str(parameters.get("cell", "lstm")),
+                assert groups is not None
+                parameter_count = kernel_elements * (input_channels // groups) * output_channels
+                if parameters.get("use_bias", True):
+                    parameter_count += output_channels
+        else:
+            parameter_count = None
+    elif rule == "pool_nd":
+        if not input_specs:
+            raise ShapeInferenceError(f"{node_id} requires an input")
+        source = input_specs[0]
+        dimensions = _int_parameter(manifest.shape_rule.config, "dimensions", 2)
+        expected_rank = dimensions + 2
+        if source.rank != expected_rank:
+            raise ShapeInferenceError(f"{manifest.display_name} expects rank {expected_rank}")
+        pool_size = _spatial_parameter(parameters, "pool_size", dimensions, [2] * dimensions)
+        strides = _spatial_parameter(parameters, "strides", dimensions, pool_size)
+        padding = str(parameters.get("padding", "valid"))
+        if padding not in {"same", "valid"}:
+            raise ShapeInferenceError("padding must be 'same' or 'valid'")
+        data_format = str(parameters.get("data_format", "channels_last"))
+        if data_format not in {"channels_last", "channels_first"}:
+            raise ShapeInferenceError("data_format must be channels_last or channels_first")
+        spatial_indices = (
+            list(range(1, dimensions + 1))
+            if data_format == "channels_last"
+            else list(range(2, dimensions + 2))
+        )
+        shape = list(source.shape)
+        for index, kernel_size, stride in zip(spatial_indices, pool_size, strides, strict=True):
+            shape[index] = _convolution_size(
+                shape[index],
+                kernel=kernel_size,
+                stride=stride,
+                dilation=1,
+                padding=padding,
             )
-            multiplier = {"simple_rnn": 1, "gru": 3, "lstm": 4}.get(cell)
-            if multiplier is None:
-                raise ShapeInferenceError(f"Unsupported recurrent cell: {cell}")
-            if node.definition_id == "recurrent.stack":
-                layers = _int_parameter(parameters, "layers", 2)
-                if layers < 1:
-                    raise ShapeInferenceError("Recurrent stack layers must be positive")
-            else:
-                layers = 1
-            merge_mode = str(parameters.get("merge_mode", "concat"))
-            if node.definition_id == "recurrent.bidirectional" and merge_mode not in {
-                "sum",
-                "mul",
-                "concat",
-                "ave",
-            }:
-                raise ShapeInferenceError(f"Unsupported bidirectional merge mode: {merge_mode}")
-            output_units = (
-                units * 2
-                if node.definition_id == "recurrent.bidirectional" and merge_mode == "concat"
-                else units
-            )
-            output_shape = (
-                [source.shape[0], source.shape[1], output_units]
-                if return_sequences
-                else [source.shape[0], output_units]
-            )
-            output = TensorSpec(shape=output_shape, dtype=source.dtype)
-            input_features = source.shape[-1]
-            bias_vectors = _recurrent_bias_vectors(
-                cell,
-                bool(parameters.get("reset_after", True)),
-                execution_backend,
-                keras_enabled,
-            )
-            bias_count = units * bias_vectors if bool(parameters.get("use_bias", True)) else 0
-            parameter_count = (
-                (
-                    multiplier * (input_features * units + (2 * layers - 1) * units * units)
-                    + layers * bias_count
-                )
-                * (2 if node.definition_id == "recurrent.bidirectional" else 1)
-                if isinstance(input_features, int)
-                else None
-            )
-        elif rule == "embedding":
-            if not input_specs:
-                raise ShapeInferenceError(f"{node_id} requires an input")
-            dim = _int_parameter(parameters, "embedding_dim", 128)
-            vocab = _int_parameter(parameters, "vocabulary_size", 10000)
-            if input_specs[0].dtype not in {DataType.INT32, DataType.INT64}:
-                raise ShapeInferenceError("Embedding inputs must use int32 or int64 dtype")
-            output = TensorSpec(shape=[*input_specs[0].shape, dim], dtype=DataType.FLOAT32)
-            parameter_count = vocab * dim
-        elif rule == "merge_same":
-            if len(input_specs) < 2:
-                raise ShapeInferenceError(f"{node_id} requires at least two inputs")
-            if any(not input_specs[0].compatible_with(spec) for spec in input_specs[1:]):
-                raise ShapeInferenceError("Merge inputs must have compatible shapes")
-            _require_operation_dtype(
-                node.definition_id, "elementwise", input_specs[0].dtype, parameters
-            )
-            output = input_specs[0]
-        elif rule == "split":
-            if len(input_specs) != 1:
-                raise ShapeInferenceError(f"{node_id} requires exactly one input")
-            source = input_specs[0]
-            sections = _optional_positive_int(parameters, "sections", 2)
-            axis = _int_parameter(parameters, "axis", -1)
-            normalized_axis = _normalize_axis(axis, source.rank)
+        output = TensorSpec(shape=shape, dtype=source.dtype)
+        parameter_count = 0
+    elif rule == "global_pool_nd":
+        if not input_specs:
+            raise ShapeInferenceError(f"{node_id} requires an input")
+        source = input_specs[0]
+        dimensions = _int_parameter(manifest.shape_rule.config, "dimensions", 2)
+        expected_rank = dimensions + 2
+        if source.rank != expected_rank:
+            raise ShapeInferenceError(f"{manifest.display_name} expects rank {expected_rank}")
+        data_format = str(parameters.get("data_format", "channels_last"))
+        if data_format not in {"channels_last", "channels_first"}:
+            raise ShapeInferenceError("data_format must be channels_last or channels_first")
+        channel_index = dimensions + 1 if data_format == "channels_last" else 1
+        if bool(parameters.get("keepdims", False)):
             shape = list(source.shape)
-            dimension = shape[normalized_axis]
-            if isinstance(dimension, int):
-                if dimension % sections != 0:
-                    raise ShapeInferenceError(
-                        "Split sections must evenly divide the selected dimension"
-                    )
-                shape[normalized_axis] = dimension // sections
-            else:
-                shape[normalized_axis] = None
+            spatial_indices = (
+                list(range(1, dimensions + 1))
+                if data_format == "channels_last"
+                else list(range(2, dimensions + 2))
+            )
+            for index in spatial_indices:
+                shape[index] = 1
             output = TensorSpec(shape=shape, dtype=source.dtype)
-        elif rule == "attention":
-            if not input_specs:
-                raise ShapeInferenceError(f"{node_id} requires at least one input")
-            query = input_specs_by_port.get("query", input_specs[0])
-            context = input_specs_by_port.get("context", query)
-            if query.rank != 3 or context.rank != 3:
-                raise ShapeInferenceError("Attention requires rank 3: batch, sequence, embedding")
-            if (
-                isinstance(query.shape[0], int)
-                and isinstance(context.shape[0], int)
-                and query.shape[0] != context.shape[0]
-            ):
-                raise ShapeInferenceError("Attention query and context batch dimensions must match")
-            if node.definition_id == "attention.causal_self":
-                _check_causal_attention_inputs(query, input_specs_by_port.get("mask"))
-            if (
-                execution_backend == ExecutionBackend.JAX
-                and keras_enabled
-                and parameters.get("value_dim") is not None
-                and parameters["value_dim"] != parameters.get("key_dim")
-            ):
-                raise ShapeInferenceError("Keras on JAX requires value_dim to equal key_dim")
-            if node.definition_id in {
-                "transformer.encoder_block",
-                "transformer.stack",
-                "transformer.decoder_block",
-                "transformer.feed_forward",
-            }:
-                source_dimension = query.shape[-1]
-                if not isinstance(source_dimension, int):
-                    raise ShapeInferenceError(
-                        "Transformer blocks require a known embedding dimension"
-                    )
-                multiplier = _optional_positive_int(parameters, "ffn_multiplier", 4)
-                hidden_dimension = source_dimension * multiplier
-                feed_forward_count = (
-                    source_dimension * hidden_dimension
-                    + hidden_dimension
-                    + hidden_dimension * source_dimension
-                    + source_dimension
+        else:
+            output = TensorSpec(
+                shape=[source.shape[0], source.shape[channel_index]],
+                dtype=source.dtype,
+            )
+        parameter_count = 0
+    elif rule == "recurrent":
+        if not input_specs:
+            raise ShapeInferenceError(f"{node_id} requires an input")
+        source = input_specs[0]
+        if source.rank != 3:
+            raise ShapeInferenceError("Recurrent layers require rank 3: batch, time, features")
+        units = _int_parameter(parameters, "units", 64)
+        return_sequences = bool(parameters.get("return_sequences", False))
+        cell = {"recurrent.simple_rnn": "simple_rnn", "recurrent.gru": "gru"}.get(
+            node.definition_id,
+            str(parameters.get("cell", "lstm")),
+        )
+        multiplier = {"simple_rnn": 1, "gru": 3, "lstm": 4}.get(cell)
+        if multiplier is None:
+            raise ShapeInferenceError(f"Unsupported recurrent cell: {cell}")
+        if node.definition_id == "recurrent.stack":
+            layers = _int_parameter(parameters, "layers", 2)
+            if layers < 1:
+                raise ShapeInferenceError("Recurrent stack layers must be positive")
+        else:
+            layers = 1
+        merge_mode = str(parameters.get("merge_mode", "concat"))
+        if node.definition_id == "recurrent.bidirectional" and merge_mode not in {
+            "sum",
+            "mul",
+            "concat",
+            "ave",
+        }:
+            raise ShapeInferenceError(f"Unsupported bidirectional merge mode: {merge_mode}")
+        output_units = (
+            units * 2
+            if node.definition_id == "recurrent.bidirectional" and merge_mode == "concat"
+            else units
+        )
+        output_shape = (
+            [source.shape[0], source.shape[1], output_units]
+            if return_sequences
+            else [source.shape[0], output_units]
+        )
+        output = TensorSpec(shape=output_shape, dtype=source.dtype)
+        input_features = source.shape[-1]
+        bias_vectors = _recurrent_bias_vectors(
+            cell,
+            bool(parameters.get("reset_after", True)),
+            execution_backend,
+            keras_enabled,
+        )
+        bias_count = units * bias_vectors if bool(parameters.get("use_bias", True)) else 0
+        parameter_count = (
+            (
+                multiplier * (input_features * units + (2 * layers - 1) * units * units)
+                + layers * bias_count
+            )
+            * (2 if node.definition_id == "recurrent.bidirectional" else 1)
+            if isinstance(input_features, int)
+            else None
+        )
+    elif rule == "embedding":
+        if not input_specs:
+            raise ShapeInferenceError(f"{node_id} requires an input")
+        dim = _int_parameter(parameters, "embedding_dim", 128)
+        vocab = _int_parameter(parameters, "vocabulary_size", 10000)
+        if input_specs[0].dtype not in {DataType.INT32, DataType.INT64}:
+            raise ShapeInferenceError("Embedding inputs must use int32 or int64 dtype")
+        output = TensorSpec(shape=[*input_specs[0].shape, dim], dtype=DataType.FLOAT32)
+        parameter_count = vocab * dim
+    elif rule == "merge_same":
+        if len(input_specs) < 2:
+            raise ShapeInferenceError(f"{node_id} requires at least two inputs")
+        if any(not input_specs[0].compatible_with(spec) for spec in input_specs[1:]):
+            raise ShapeInferenceError("Merge inputs must have compatible shapes")
+        _require_operation_dtype(
+            node.definition_id, "elementwise", input_specs[0].dtype, parameters
+        )
+        output = input_specs[0]
+    elif rule == "split":
+        if len(input_specs) != 1:
+            raise ShapeInferenceError(f"{node_id} requires exactly one input")
+        source = input_specs[0]
+        sections = _optional_positive_int(parameters, "sections", 2)
+        axis = _int_parameter(parameters, "axis", -1)
+        normalized_axis = _normalize_axis(axis, source.rank)
+        shape = list(source.shape)
+        dimension = shape[normalized_axis]
+        if isinstance(dimension, int):
+            if dimension % sections != 0:
+                raise ShapeInferenceError(
+                    "Split sections must evenly divide the selected dimension"
                 )
-                if node.definition_id == "transformer.feed_forward":
-                    parameter_count = feed_forward_count
-                else:
-                    heads = _optional_positive_int(parameters, "num_heads", 8)
-                    key_dimension = _optional_positive_int(parameters, "key_dim", 64)
-                    layer_count = _optional_positive_int(parameters, "layers", 1)
-                    self_attention_count = _attention_parameter_count(
+            shape[normalized_axis] = dimension // sections
+        else:
+            shape[normalized_axis] = None
+        output = TensorSpec(shape=shape, dtype=source.dtype)
+    elif rule == "attention":
+        if not input_specs:
+            raise ShapeInferenceError(f"{node_id} requires at least one input")
+        query = input_specs_by_port.get("query", input_specs[0])
+        context = input_specs_by_port.get("context", query)
+        if query.rank != 3 or context.rank != 3:
+            raise ShapeInferenceError("Attention requires rank 3: batch, sequence, embedding")
+        if (
+            isinstance(query.shape[0], int)
+            and isinstance(context.shape[0], int)
+            and query.shape[0] != context.shape[0]
+        ):
+            raise ShapeInferenceError("Attention query and context batch dimensions must match")
+        if node.definition_id == "attention.causal_self":
+            _check_causal_attention_inputs(query, input_specs_by_port.get("mask"))
+        if (
+            execution_backend == ExecutionBackend.JAX
+            and keras_enabled
+            and parameters.get("value_dim") is not None
+            and parameters["value_dim"] != parameters.get("key_dim")
+        ):
+            raise ShapeInferenceError("Keras on JAX requires value_dim to equal key_dim")
+        if node.definition_id in {
+            "transformer.encoder_block",
+            "transformer.stack",
+            "transformer.decoder_block",
+            "transformer.feed_forward",
+        }:
+            source_dimension = query.shape[-1]
+            if not isinstance(source_dimension, int):
+                raise ShapeInferenceError("Transformer blocks require a known embedding dimension")
+            multiplier = _optional_positive_int(parameters, "ffn_multiplier", 4)
+            hidden_dimension = source_dimension * multiplier
+            feed_forward_count = (
+                source_dimension * hidden_dimension
+                + hidden_dimension
+                + hidden_dimension * source_dimension
+                + source_dimension
+            )
+            if node.definition_id == "transformer.feed_forward":
+                parameter_count = feed_forward_count
+            else:
+                heads = _optional_positive_int(parameters, "num_heads", 8)
+                key_dimension = _optional_positive_int(parameters, "key_dim", 64)
+                layer_count = _optional_positive_int(parameters, "layers", 1)
+                self_attention_count = _attention_parameter_count(
+                    query_dimension=source_dimension,
+                    context_dimension=source_dimension,
+                    heads=heads,
+                    key_dimension=key_dimension,
+                    value_dimension=key_dimension,
+                    output_dimension=source_dimension,
+                    use_bias=True,
+                )
+                if node.definition_id == "transformer.decoder_block":
+                    context_dimension = context.shape[-1]
+                    cross_attention_count = _attention_parameter_count(
                         query_dimension=source_dimension,
-                        context_dimension=source_dimension,
+                        context_dimension=(
+                            context_dimension if isinstance(context_dimension, int) else None
+                        ),
                         heads=heads,
                         key_dimension=key_dimension,
                         value_dimension=key_dimension,
                         output_dimension=source_dimension,
                         use_bias=True,
                     )
-                    if node.definition_id == "transformer.decoder_block":
-                        context_dimension = context.shape[-1]
-                        cross_attention_count = _attention_parameter_count(
-                            query_dimension=source_dimension,
-                            context_dimension=(
-                                context_dimension if isinstance(context_dimension, int) else None
-                            ),
-                            heads=heads,
-                            key_dimension=key_dimension,
-                            value_dimension=key_dimension,
-                            output_dimension=source_dimension,
-                            use_bias=True,
-                        )
-                        attention_count = (
-                            None
-                            if self_attention_count is None or cross_attention_count is None
-                            else self_attention_count + cross_attention_count
-                        )
-                        normalization_count = 6 * source_dimension
-                    else:
-                        attention_count = self_attention_count
-                        normalization_count = 4 * source_dimension
-                    parameter_count = (
+                    attention_count = (
                         None
-                        if attention_count is None
-                        else layer_count
-                        * (attention_count + feed_forward_count + normalization_count)
+                        if self_attention_count is None or cross_attention_count is None
+                        else self_attention_count + cross_attention_count
                     )
-                output = query
-                output_ports = _enabled_output_ports(manifest, parameters)
-                outputs = {port.id: output for port in output_ports}
-                outputs_by_node[node_id] = outputs
-                summaries.append(
-                    ShapeSummary(
-                        node_id=node_id,
-                        outputs=outputs,
-                        parameter_count=parameter_count,
-                    )
+                    normalization_count = 6 * source_dimension
+                else:
+                    attention_count = self_attention_count
+                    normalization_count = 4 * source_dimension
+                parameter_count = (
+                    None
+                    if attention_count is None
+                    else layer_count * (attention_count + feed_forward_count + normalization_count)
                 )
-                continue
-            if node.definition_id in {
-                "attention.multi_head",
-                "attention.self",
-                "attention.causal_self",
-                "attention.cross",
-            }:
-                layers = _optional_positive_int(parameters, "layers", 1)
-                if layers != 1:
-                    raise ShapeInferenceError(
-                        "The supported multi-head attention node accepts layers=1"
-                    )
-            heads = _optional_positive_int(parameters, "num_heads", 8)
-            key_dimension = _optional_positive_int(parameters, "key_dim", 64)
-            value_dimension = _optional_positive_int(
-                parameters,
-                "value_dim",
-                key_dimension,
-            )
-            output_dimensions, output_dimension = _attention_output_dimensions(
-                parameters, query.shape[-1] if isinstance(query.shape[-1], int) else None
-            )
-            output = TensorSpec(
-                shape=[query.shape[0], query.shape[1], *output_dimensions],
-                dtype=query.dtype,
-            )
-            parameter_count = _attention_parameter_count(
-                query_dimension=query.shape[-1] if isinstance(query.shape[-1], int) else None,
-                context_dimension=context.shape[-1] if isinstance(context.shape[-1], int) else None,
-                heads=heads,
-                key_dimension=key_dimension,
-                value_dimension=value_dimension,
-                output_dimension=output_dimension,
-                use_bias=bool(parameters.get("use_bias", True)),
-            )
-        elif rule == "transpose":
-            if not input_specs:
-                raise ShapeInferenceError(f"{node_id} requires an input")
-            source = input_specs[0]
-            axes = parameters.get("axes", [])
-            if not isinstance(axes, list):
-                raise ShapeInferenceError("Permute axes must be a list")
-            permute_axes = cast(list[Any], axes)
-            if len(permute_axes) != source.rank - 1:
-                raise ShapeInferenceError("Permute axes must cover every non-batch dimension")
-            expected = list(range(1, source.rank))
-            if any(not isinstance(axis, int) or isinstance(axis, bool) for axis in permute_axes):
-                raise ShapeInferenceError("Permute axes must contain integers")
-            integer_axes = [int(axis) for axis in permute_axes]
-            if sorted(integer_axes) != expected:
-                raise ShapeInferenceError("Permute axes must be a permutation of non-batch axes")
-            output = TensorSpec(
-                shape=[source.shape[0], *[source.shape[axis] for axis in integer_axes]],
-                dtype=source.dtype,
-            )
-        elif rule == "output":
-            if node.definition_id == "output.detection":
-                boxes = input_specs_by_port.get("boxes")
-                scores = input_specs_by_port.get("scores")
-                classes = input_specs_by_port.get("classes")
-                if boxes is None or scores is None or classes is None:
-                    raise ShapeInferenceError(
-                        "Detection output requires boxes, scores, and classes"
-                    )
-                if boxes.rank < 2 or boxes.shape[-1] != 4:
-                    raise ShapeInferenceError("Detection boxes must end in coordinate width 4")
-                if scores.rank < 2 or classes.rank < 2:
-                    raise ShapeInferenceError(
-                        "Detection scores and classes must have batch and detection dimensions"
-                    )
-                if any(
-                    isinstance(left, int) and isinstance(right, int) and left != right
-                    for left, right in (
-                        (boxes.shape[0], scores.shape[0]),
-                        (boxes.shape[0], classes.shape[0]),
-                        (boxes.shape[1], scores.shape[1]),
-                        (boxes.shape[1], classes.shape[1]),
-                    )
-                ):
-                    raise ShapeInferenceError(
-                        "Detection tensors must agree on batch and detection dimensions"
-                    )
-                if scores.dtype not in {DataType.FLOAT16, DataType.FLOAT32, DataType.FLOAT64}:
-                    raise ShapeInferenceError("Detection scores must use a floating-point dtype")
-                if classes.dtype not in {DataType.INT32, DataType.INT64}:
-                    raise ShapeInferenceError("Detection classes must use an integer dtype")
-                output_overrides = {"boxes": boxes, "scores": scores, "classes": classes}
-                output = boxes
-            else:
-                if not input_specs:
-                    raise ShapeInferenceError(f"{node_id} requires an input")
-                output = input_specs[0]
-        elif rule in {"normalization", "dropout"}:
-            if not input_specs:
-                raise ShapeInferenceError(f"{node_id} requires an input")
-            output = input_specs[0]
-        else:
-            if not input_specs:
-                raise ShapeInferenceError(f"No input available for shape rule '{rule}'")
-            output = input_specs[0]
-            parameter_count = None
-
-        output_ports = _enabled_output_ports(manifest, parameters)
-        if rule == "recurrent":
-            recurrent_source = input_specs[0]
-            state_units = _int_parameter(parameters, "units", 64)
-            recurrent_state = TensorSpec(
-                shape=[recurrent_source.shape[0], state_units],
-                dtype=recurrent_source.dtype,
-            )
-            outputs = {
-                port.id: output if port.id == "output" else recurrent_state for port in output_ports
-            }
-        else:
-            outputs = output_overrides or {port.id: output for port in output_ports}
-        outputs_by_node[node_id] = outputs
-        summaries.append(
-            ShapeSummary(node_id=node_id, outputs=outputs, parameter_count=parameter_count)
+            output = query
+            output_ports = _enabled_output_ports(manifest, parameters)
+            outputs = {port.id: output for port in output_ports}
+            return ShapeSummary(node_id=node_id, outputs=outputs, parameter_count=parameter_count)
+        if node.definition_id in {
+            "attention.multi_head",
+            "attention.self",
+            "attention.causal_self",
+            "attention.cross",
+        }:
+            layers = _optional_positive_int(parameters, "layers", 1)
+            if layers != 1:
+                raise ShapeInferenceError(
+                    "The supported multi-head attention node accepts layers=1"
+                )
+        heads = _optional_positive_int(parameters, "num_heads", 8)
+        key_dimension = _optional_positive_int(parameters, "key_dim", 64)
+        value_dimension = _optional_positive_int(
+            parameters,
+            "value_dim",
+            key_dimension,
         )
+        output_dimensions, output_dimension = _attention_output_dimensions(
+            parameters, query.shape[-1] if isinstance(query.shape[-1], int) else None
+        )
+        output = TensorSpec(
+            shape=[query.shape[0], query.shape[1], *output_dimensions],
+            dtype=query.dtype,
+        )
+        parameter_count = _attention_parameter_count(
+            query_dimension=query.shape[-1] if isinstance(query.shape[-1], int) else None,
+            context_dimension=context.shape[-1] if isinstance(context.shape[-1], int) else None,
+            heads=heads,
+            key_dimension=key_dimension,
+            value_dimension=value_dimension,
+            output_dimension=output_dimension,
+            use_bias=bool(parameters.get("use_bias", True)),
+        )
+    elif rule == "transpose":
+        if not input_specs:
+            raise ShapeInferenceError(f"{node_id} requires an input")
+        source = input_specs[0]
+        axes = parameters.get("axes", [])
+        if not isinstance(axes, list):
+            raise ShapeInferenceError("Permute axes must be a list")
+        permute_axes = cast(list[Any], axes)
+        if len(permute_axes) != source.rank - 1:
+            raise ShapeInferenceError("Permute axes must cover every non-batch dimension")
+        expected = list(range(1, source.rank))
+        if any(not isinstance(axis, int) or isinstance(axis, bool) for axis in permute_axes):
+            raise ShapeInferenceError("Permute axes must contain integers")
+        integer_axes = [int(axis) for axis in permute_axes]
+        if sorted(integer_axes) != expected:
+            raise ShapeInferenceError("Permute axes must be a permutation of non-batch axes")
+        output = TensorSpec(
+            shape=[source.shape[0], *[source.shape[axis] for axis in integer_axes]],
+            dtype=source.dtype,
+        )
+    elif rule == "output":
+        if node.definition_id == "output.detection":
+            boxes = input_specs_by_port.get("boxes")
+            scores = input_specs_by_port.get("scores")
+            classes = input_specs_by_port.get("classes")
+            if boxes is None or scores is None or classes is None:
+                raise ShapeInferenceError("Detection output requires boxes, scores, and classes")
+            if boxes.rank < 2 or boxes.shape[-1] != 4:
+                raise ShapeInferenceError("Detection boxes must end in coordinate width 4")
+            if scores.rank < 2 or classes.rank < 2:
+                raise ShapeInferenceError(
+                    "Detection scores and classes must have batch and detection dimensions"
+                )
+            if any(
+                isinstance(left, int) and isinstance(right, int) and left != right
+                for left, right in (
+                    (boxes.shape[0], scores.shape[0]),
+                    (boxes.shape[0], classes.shape[0]),
+                    (boxes.shape[1], scores.shape[1]),
+                    (boxes.shape[1], classes.shape[1]),
+                )
+            ):
+                raise ShapeInferenceError(
+                    "Detection tensors must agree on batch and detection dimensions"
+                )
+            if scores.dtype not in {DataType.FLOAT16, DataType.FLOAT32, DataType.FLOAT64}:
+                raise ShapeInferenceError("Detection scores must use a floating-point dtype")
+            if classes.dtype not in {DataType.INT32, DataType.INT64}:
+                raise ShapeInferenceError("Detection classes must use an integer dtype")
+            output_overrides = {"boxes": boxes, "scores": scores, "classes": classes}
+            output = boxes
+        else:
+            if not input_specs:
+                raise ShapeInferenceError(f"{node_id} requires an input")
+            output = input_specs[0]
+    elif rule in {"normalization", "dropout"}:
+        if not input_specs:
+            raise ShapeInferenceError(f"{node_id} requires an input")
+        output = input_specs[0]
+    else:
+        if not input_specs:
+            raise ShapeInferenceError(f"No input available for shape rule '{rule}'")
+        output = input_specs[0]
+        parameter_count = None
 
-    return summaries
+    output_ports = _enabled_output_ports(manifest, parameters)
+    if rule == "recurrent":
+        recurrent_source = input_specs[0]
+        state_units = _int_parameter(parameters, "units", 64)
+        recurrent_state = TensorSpec(
+            shape=[recurrent_source.shape[0], state_units],
+            dtype=recurrent_source.dtype,
+        )
+        outputs = {
+            port.id: output if port.id == "output" else recurrent_state for port in output_ports
+        }
+    else:
+        outputs = output_overrides or {port.id: output for port in output_ports}
+    return ShapeSummary(node_id=node_id, outputs=outputs, parameter_count=parameter_count)

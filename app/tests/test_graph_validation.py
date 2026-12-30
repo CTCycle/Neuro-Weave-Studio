@@ -254,7 +254,7 @@ def test_attention_primitive_rejects_empty_or_non_positive_output_shape(
         )
         for item in result.diagnostics
     )
-    assert result.shape_summaries == []
+    assert "attention" not in {summary.node_id for summary in result.shape_summaries}
 
 
 ###############################################################################
@@ -1847,3 +1847,121 @@ def test_omitted_optional_parameters_use_their_defaults(graph: ModelGraph) -> No
     result = ValidationService(get_node_catalog()).validate(graph, ExecutionBackend.PYTORCH, True)
 
     assert result.valid, result.diagnostics
+
+
+###############################################################################
+def test_errors_do_not_hide_other_errors_or_known_shapes() -> None:
+    graph = ModelGraph(
+        nodes=[
+            make_node("input", "input.tabular", {"shape": [4]}),
+            make_node("good", "layer.dense", {"units": 3}),
+            make_node("bad_reshape", "layer.reshape", {"target_shape": [3]}),
+            make_node("after_reshape", "layer.dense", {"units": 2}),
+            make_node("bad_units", "layer.dense", {"units": 0}),
+            make_node("other_reshape", "layer.reshape", {"target_shape": [5]}),
+        ],
+        edges=[
+            _edge("e1", "input", "good"),
+            _edge("e2", "input", "bad_reshape"),
+            _edge("e3", "bad_reshape", "after_reshape"),
+            _edge("e4", "input", "bad_units"),
+            _edge("e5", "input", "other_reshape"),
+        ],
+    )
+
+    result = ValidationService(get_node_catalog()).validate(graph, ExecutionBackend.PYTORCH, True)
+
+    assert {item.node_id for item in result.diagnostics} == {
+        "bad_reshape",
+        "bad_units",
+        "other_reshape",
+    }
+    assert {summary.node_id for summary in result.shape_summaries} == {"input", "good"}
+    assert result.total_parameters is None
+
+
+###############################################################################
+def test_shapes_before_a_cycle_stay_known() -> None:
+    graph = ModelGraph(
+        nodes=[
+            make_node("input", "input.tabular", {"shape": [4]}),
+            make_node("before", "layer.dense", {"units": 3}),
+            make_node("add", "math.add"),
+            make_node("loop", "layer.dense", {"units": 3}),
+        ],
+        edges=[
+            _edge("e1", "input", "before"),
+            _edge("e2", "before", "add", target_port="inputs"),
+            _edge("e3", "add", "loop"),
+            _edge("e4", "loop", "add", target_port="inputs"),
+        ],
+    )
+
+    result = ValidationService(get_node_catalog()).validate(graph, ExecutionBackend.PYTORCH, True)
+
+    assert "cycle_detected" in {item.code for item in result.diagnostics}
+    assert {summary.node_id for summary in result.shape_summaries} == {"input", "before"}
+
+
+###############################################################################
+@pytest.mark.parametrize(
+    ("definition_id", "parameters"),
+    [
+        ("math.flatten", {}),
+        ("math.reshape", {"target_shape": [1]}),
+        ("layer.reshape", {"target_shape": [1]}),
+    ],
+)
+def test_scalar_inputs_are_reported_instead_of_failing(
+    definition_id: str, parameters: dict[str, object]
+) -> None:
+    graph = ModelGraph(
+        nodes=[
+            make_node("constant", "input.constant", {"shape": [1]}),
+            make_node("scalar", "math.squeeze", {"axis": 0}),
+            make_node("target", definition_id, parameters),
+        ],
+        edges=[_edge("e1", "constant", "scalar"), _edge("e2", "scalar", "target")],
+    )
+    service = ValidationService(get_node_catalog())
+
+    result = service.validate(graph, ExecutionBackend.PYTORCH, True)
+    connection = service.validate_connection(
+        graph.model_copy(update={"edges": graph.edges[:1]}),
+        graph.edges[1],
+        ExecutionBackend.PYTORCH,
+        True,
+    )
+
+    (diagnostic,) = result.diagnostics
+    assert diagnostic.node_id == "target"
+    assert "requires a batch dimension" in diagnostic.message
+    assert not connection.valid
+    assert "requires a batch dimension" in connection.diagnostics[0].message
+
+
+###############################################################################
+@pytest.mark.parametrize("broken", ["layer.reshape", "missing.node"])
+def test_connection_is_not_blocked_by_an_unrelated_upstream_error(broken: str) -> None:
+    graph = ModelGraph(
+        nodes=[
+            make_node("input", "input.tabular", {"shape": [4]}),
+            make_node("broken", broken, {"target_shape": [3]}),
+            make_node("dense", "layer.dense", {"units": 4}),
+            make_node("next", "layer.dense", {"units": 2}),
+        ],
+        edges=[_edge("e1", "input", "broken"), _edge("e2", "broken", "dense")],
+    )
+    service = ValidationService(get_node_catalog())
+
+    connection = service.validate_connection(
+        graph, _edge("e3", "dense", "next"), ExecutionBackend.PYTORCH, True
+    )
+    result = service.validate(graph, ExecutionBackend.PYTORCH, True)
+
+    assert connection.valid
+    assert [item.code for item in connection.diagnostics] == ["shape_unknown"]
+    assert not any(
+        item.code == "missing_required_connection" and item.node_id == "dense"
+        for item in result.diagnostics
+    )

@@ -4,9 +4,7 @@
 from __future__ import annotations
 
 import re
-from bisect import bisect_left
 from collections import Counter
-from contextlib import suppress
 from typing import Any, cast
 
 from common.catalogs.loader import NodeCatalog
@@ -29,13 +27,12 @@ from domain.manifests import (
     ParameterValueSchema,
 )
 from domain.ports import materialized_inputs, materialized_outputs
-from domain.tensor import TensorSpec
 from validation.compile_configuration import validate_model_configuration
 from validation.graph_utils import (
+    acyclic_order,
     find_cycle,
     nodes_reaching,
     reachable_nodes,
-    topological_order,
     would_create_cycle,
 )
 from validation.output_resolution import (
@@ -47,7 +44,9 @@ from validation.output_resolution import input_nodes as catalog_input_nodes
 from validation.output_resolution import source_nodes as catalog_source_nodes
 from validation.profile_compatibility import resolve_implementation_compatibility
 from validation.safe_expression import SafeExpressionError, validate_safe_expression
-from validation.shape_inference import ShapeInferenceError, infer_shapes
+from validation.shape_inference import (
+    infer_available_shapes,
+)
 
 
 ###############################################################################
@@ -173,21 +172,10 @@ def _graph_subset(graph: ModelGraph, node_ids: set[str]) -> ModelGraph:
 
 
 ###############################################################################
-def _infer_port_spec(
-    graph: ModelGraph,
-    catalog: NodeCatalog,
-    node_id: str,
-    port_id: str,
-) -> TensorSpec | None:
-    """Infer a port without making unrelated incomplete draft nodes fatal."""
+def _inferable_graph(graph: ModelGraph, unusable: set[str]) -> ModelGraph:
+    """Keep the nodes whose shapes do not depend on a cycle or an unusable node."""
 
-    node_ids = nodes_reaching(graph, {node_id})
-    try:
-        summaries = infer_shapes(_graph_subset(graph, node_ids), catalog)
-    except (ShapeInferenceError, ValueError):
-        return None
-    summary = next((item for item in summaries if item.node_id == node_id), None)
-    return summary.outputs.get(port_id) if summary is not None else None
+    return _graph_subset(graph, set(acyclic_order(graph)) - reachable_nodes(graph, unusable))
 
 
 ###############################################################################
@@ -217,43 +205,6 @@ def _shape_error_parameter_id(
         if phrase in message_lower:
             return parameter_id
     return None
-
-
-###############################################################################
-def _shape_error_context(
-    graph: ModelGraph,
-    catalog: NodeCatalog,
-    error: ShapeInferenceError | ValueError,
-    execution_backend: ExecutionBackend,
-    keras_enabled: bool,
-) -> tuple[str | None, str | None]:
-    """Locate the first node that fails so diagnostics can identify its cause."""
-
-    fallback_parameter_id = _shape_error_parameter_id(None, str(error))
-    try:
-        order = topological_order(graph)
-    except ValueError:
-        return None, fallback_parameter_id
-
-    def prefix_error(length: int) -> ShapeInferenceError | ValueError | None:
-        try:
-            infer_shapes(
-                _graph_subset(graph, set(order[:length])), catalog, execution_backend, keras_enabled
-            )
-        except (ShapeInferenceError, ValueError) as exc:
-            return exc
-        return None
-
-    # A node depends only on its ancestors, so once a prefix fails every longer one does too.
-    length = bisect_left(range(len(order) + 1), True, key=lambda n: prefix_error(n) is not None)
-    node_error = prefix_error(length) if length <= len(order) else None
-    if node_error is not None:
-        node = next(node for node in graph.nodes if node.id == order[length - 1])
-        manifest = None
-        with suppress(KeyError, AttributeError):
-            manifest = catalog.get(node.definition_id, node.definition_version)
-        return node.id, _shape_error_parameter_id(manifest, str(node_error))
-    return None, fallback_parameter_id
 
 
 ###############################################################################
@@ -539,7 +490,15 @@ class ValidationService:
 
         candidate = graph.model_copy(deep=True)
         candidate.edges.append(connection)
-        source_spec = _infer_port_spec(candidate, self._catalog, source.id, source_port.id)
+        target_graph = _inferable_graph(
+            _graph_subset(candidate, nodes_reaching(candidate, {target.id})),
+            {node.id for node in candidate.nodes if not self._is_known(node)},
+        )
+        target_summaries, target_errors = infer_available_shapes(
+            target_graph, self._catalog, execution_backend, keras_enabled
+        )
+        outputs = {summary.node_id: summary.outputs for summary in target_summaries}
+        source_spec = outputs.get(source.id, {}).get(source_port.id)
         if source_spec is not None:
             if source_port.rank is not None and source_spec.rank != source_port.rank:
                 diagnostics.append(
@@ -581,11 +540,9 @@ class ValidationService:
                     )
                 )
 
-        target_node_ids = nodes_reaching(candidate, {target.id})
-        target_graph = _graph_subset(candidate, target_node_ids)
-        try:
-            target_summaries = infer_shapes(target_graph, self._catalog)
-        except (ShapeInferenceError, ValueError) as exc:
+        # An upstream failure is reported on its own node and does not depend on this connection.
+        exc = target_errors.get(target.id)
+        if exc is not None:
             if not _shape_error_is_pending(target_graph, target, target_manifest):
                 parameter_id = _shape_error_parameter_id(target_manifest, str(exc))
                 diagnostics.append(
@@ -608,22 +565,17 @@ class ValidationService:
                         },
                     )
                 )
-        else:
-            target_shape = next(
-                (summary for summary in target_summaries if summary.node_id == target.id),
-                None,
-            )
-            if target_shape is None and materialized_inputs(target_manifest, target.parameters):
-                diagnostics.append(
-                    ValidationDiagnostic(
-                        code="shape_unknown",
-                        severity=DiagnosticSeverity.WARNING,
-                        message=f"The shape produced by '{target.label or target.id}' is not known yet",
-                        node_id=target.id,
-                        edge_id=connection.id,
-                        details={"upstream_node_id": source.id, "upstream_port_id": source_port.id},
-                    )
+        elif target.id not in outputs and materialized_inputs(target_manifest, target.parameters):
+            diagnostics.append(
+                ValidationDiagnostic(
+                    code="shape_unknown",
+                    severity=DiagnosticSeverity.WARNING,
+                    message=f"The shape produced by '{target.label or target.id}' is not known yet",
+                    node_id=target.id,
+                    edge_id=connection.id,
+                    details={"upstream_node_id": source.id, "upstream_port_id": source_port.id},
                 )
+            )
 
         blocking_diagnostics = [
             item
@@ -634,6 +586,14 @@ class ValidationService:
             valid=not blocking_diagnostics,
             diagnostics=diagnostics,
         )
+
+    # -------------------------------------------------------------------------
+    def _is_known(self, node: NodeInstance) -> bool:
+        try:
+            self._catalog.get(node.definition_id, node.definition_version)
+        except KeyError:
+            return False
+        return True
 
     # -------------------------------------------------------------------------
     def validate(
@@ -1033,7 +993,11 @@ class ValidationService:
                 )
             source_manifest = manifests.get(source.id)
             target_manifest = manifests.get(target.id)
-            if source_manifest is None or target_manifest is None:
+            if target_manifest is None:
+                continue
+            if source_manifest is None:
+                # The input is connected; its source is reported as the faulty node.
+                incoming_by_port[(target.id, edge.target_port_id)] += 1
                 continue
             source_port = next(
                 (
@@ -1161,9 +1125,28 @@ class ValidationService:
                         )
                     )
 
+        shape_summaries, shape_diagnostics = self._infer_shapes(
+            graph,
+            manifests,
+            {item.node_id for item in diagnostics if item.severity == DiagnosticSeverity.ERROR},
+            execution_backend,
+            keras_enabled,
+        )
+        known_counts = [item.parameter_count for item in shape_summaries]
+        total_parameters = (
+            sum(count for count in known_counts if count is not None)
+            if len(known_counts) == len(graph.nodes) and None not in known_counts
+            else None
+        )
+
         if any(item.code == "invalid_port_configuration" for item in diagnostics):
-            # Outputs, shapes and the model type all depend on the missing ports.
-            return ValidationResult(valid=False, diagnostics=diagnostics)
+            # Outputs and the model type depend on the missing ports.
+            return ValidationResult(
+                valid=False,
+                diagnostics=[*diagnostics, *shape_diagnostics],
+                shape_summaries=shape_summaries,
+                total_parameters=total_parameters,
+            )
 
         resolved = resolved_outputs(graph, self._catalog)
         explicit_outputs = bool(graph.output_bindings)
@@ -1335,112 +1318,9 @@ class ValidationService:
                 )
             )
 
-        shape_summaries: list[ShapeSummary] = []
-        total_parameters: int | None = 0
-        configuration_diagnostic_ids = {id(item) for item in configuration_diagnostics}
-        if not any(
-            item.severity == DiagnosticSeverity.ERROR
-            and id(item) not in configuration_diagnostic_ids
-            for item in diagnostics
-        ):
-            try:
-                shape_summaries = infer_shapes(
-                    graph, self._catalog, execution_backend, keras_enabled
-                )
-                if execution_backend == ExecutionBackend.TENSORFLOW and keras_enabled:
-                    diagnostics.extend(_tensorflow_cpu_diagnostics(graph))
-                shape_by_port = {
-                    (summary.node_id, port_id): spec
-                    for summary in shape_summaries
-                    for port_id, spec in summary.outputs.items()
-                }
-                for edge in graph.edges:
-                    source = nodes.get(edge.source_node_id)
-                    target = nodes.get(edge.target_node_id)
-                    source_manifest = manifests.get(edge.source_node_id)
-                    target_manifest = manifests.get(edge.target_node_id)
-                    if (
-                        source is None
-                        or target is None
-                        or source_manifest is None
-                        or target_manifest is None
-                    ):
-                        continue
-                    source_port = next(
-                        (
-                            port
-                            for port in materialized_outputs(source_manifest, source.parameters)
-                            if port.id == edge.source_port_id
-                        ),
-                        None,
-                    )
-                    target_port = next(
-                        (
-                            port
-                            for port in materialized_inputs(target_manifest, target.parameters)
-                            if port.id == edge.target_port_id
-                        ),
-                        None,
-                    )
-                    source_spec = shape_by_port.get((edge.source_node_id, edge.source_port_id))
-                    if source_port is None or target_port is None or source_spec is None:
-                        continue
-                    for port, label, node_id in (
-                        (source_port, "source", edge.source_node_id),
-                        (target_port, "target", edge.target_node_id),
-                    ):
-                        if port.rank is not None and source_spec.rank != port.rank:
-                            diagnostics.append(
-                                ValidationDiagnostic(
-                                    code="port_rank_mismatch",
-                                    severity=DiagnosticSeverity.ERROR,
-                                    message=(
-                                        f"{label.title()} port '{port.display_name}' expects rank "
-                                        f"{port.rank}, received rank {source_spec.rank}"
-                                    ),
-                                    node_id=node_id,
-                                    edge_id=edge.id,
-                                    details={
-                                        "port_id": port.id,
-                                        "expected_rank": port.rank,
-                                        "received_rank": source_spec.rank,
-                                        "received_shape": source_spec.shape,
-                                        "upstream_node_id": edge.source_node_id,
-                                        "upstream_port_id": edge.source_port_id,
-                                    },
-                                )
-                            )
-                known_counts = [item.parameter_count for item in shape_summaries]
-                total_parameters = (
-                    sum(count for count in known_counts if count is not None)
-                    if all(count is not None for count in known_counts)
-                    else None
-                )
-            except (ShapeInferenceError, ValueError) as exc:
-                shape_error_node_id, shape_error_parameter_id = _shape_error_context(
-                    graph, self._catalog, exc, execution_backend, keras_enabled
-                )
-                shape_error_node = nodes.get(shape_error_node_id) if shape_error_node_id else None
-                shape_error_message = str(exc)
-                if shape_error_node is not None:
-                    shape_error_message = (
-                        f"Shape inference failed for '{shape_error_node.label or shape_error_node.id}': "
-                        f"{shape_error_message}"
-                    )
-                diagnostics.append(
-                    ValidationDiagnostic(
-                        code="shape_inference_failed",
-                        severity=DiagnosticSeverity.ERROR,
-                        message=shape_error_message,
-                        node_id=shape_error_node_id,
-                        parameter_id=shape_error_parameter_id,
-                        details={
-                            "reason": str(exc),
-                            "node_id": shape_error_node_id,
-                            "parameter_id": shape_error_parameter_id,
-                        },
-                    )
-                )
+        diagnostics.extend(shape_diagnostics)
+        if execution_backend == ExecutionBackend.TENSORFLOW and keras_enabled:
+            diagnostics.extend(_tensorflow_cpu_diagnostics(graph))
 
         errors = [item for item in diagnostics if item.severity == DiagnosticSeverity.ERROR]
         compatibility_errors = [
@@ -1464,3 +1344,85 @@ class ValidationService:
                 evidence=inferred_evidence,
             ),
         )
+
+    # -------------------------------------------------------------------------
+    def _infer_shapes(
+        self,
+        graph: ModelGraph,
+        manifests: dict[str, NodeManifest],
+        invalid_node_ids: set[str | None],
+        execution_backend: ExecutionBackend,
+        keras_enabled: bool,
+    ) -> tuple[list[ShapeSummary], list[ValidationDiagnostic]]:
+        """Infer shapes for every node that neither has nor depends on an invalid node."""
+
+        shape_graph = _inferable_graph(
+            graph,
+            {
+                node.id
+                for node in graph.nodes
+                if node.id in invalid_node_ids or node.id not in manifests
+            },
+        )
+        summaries, errors = infer_available_shapes(
+            shape_graph, self._catalog, execution_backend, keras_enabled
+        )
+        nodes = {node.id: node for node in shape_graph.nodes}
+        diagnostics: list[ValidationDiagnostic] = []
+        for node_id, error in errors.items():
+            parameter_id = _shape_error_parameter_id(manifests[node_id], str(error))
+            diagnostics.append(
+                ValidationDiagnostic(
+                    code="shape_inference_failed",
+                    severity=DiagnosticSeverity.ERROR,
+                    message=(
+                        f"Shape inference failed for '{nodes[node_id].label or node_id}': {error}"
+                    ),
+                    node_id=node_id,
+                    parameter_id=parameter_id,
+                    details={
+                        "reason": str(error),
+                        "node_id": node_id,
+                        "parameter_id": parameter_id,
+                    },
+                )
+            )
+        outputs = {summary.node_id: summary.outputs for summary in summaries}
+        for edge in shape_graph.edges:
+            source_spec = outputs.get(edge.source_node_id, {}).get(edge.source_port_id)
+            if source_spec is None or edge.target_node_id in errors:
+                continue
+            source_ports = materialized_outputs(
+                manifests[edge.source_node_id], nodes[edge.source_node_id].parameters
+            )
+            target_ports = materialized_inputs(
+                manifests[edge.target_node_id], nodes[edge.target_node_id].parameters
+            )
+            for ports, port_id, label, node_id in (
+                (source_ports, edge.source_port_id, "Source", edge.source_node_id),
+                (target_ports, edge.target_port_id, "Target", edge.target_node_id),
+            ):
+                port = next(item for item in ports if item.id == port_id)
+                if port.rank is None or source_spec.rank == port.rank:
+                    continue
+                diagnostics.append(
+                    ValidationDiagnostic(
+                        code="port_rank_mismatch",
+                        severity=DiagnosticSeverity.ERROR,
+                        message=(
+                            f"{label} port '{port.display_name}' expects rank "
+                            f"{port.rank}, received rank {source_spec.rank}"
+                        ),
+                        node_id=node_id,
+                        edge_id=edge.id,
+                        details={
+                            "port_id": port.id,
+                            "expected_rank": port.rank,
+                            "received_rank": source_spec.rank,
+                            "received_shape": source_spec.shape,
+                            "upstream_node_id": edge.source_node_id,
+                            "upstream_port_id": edge.source_port_id,
+                        },
+                    )
+                )
+        return summaries, diagnostics

@@ -402,7 +402,8 @@ def _validate_semantics(
             diagnostics.append(
                 _error(
                     "invalid_output_activation",
-                    f"{output.manifest.id} requires a final {expected_activation} activation; received {activation or 'none'}",
+                    f"Output '{output.node.label or output.node.id}' requires a final "
+                    f"{expected_activation} activation; received {activation or 'none'}",
                     node_id=node_id,
                     details={
                         **output_details,
