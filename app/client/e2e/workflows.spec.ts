@@ -377,6 +377,25 @@ test('deletes a model from its catalog card without navigating', async ({ page, 
   }
 })
 
+test('keeps a damaged model listed and deletable without offering to open it', async ({ page, request }) => {
+  const fixture = await createProject(request, `Angular catalog damaged ${Date.now()}`)
+  try {
+    await page.route('**/api/projects', async (route) => {
+      const response = await route.fetch()
+      const body = await response.json() as { projects: Array<{ id: string; readable: boolean }> }
+      for (const project of body.projects) if (project.id === fixture.id) project.readable = false
+      await route.fulfill({ response, json: body })
+    })
+    await page.goto('/models')
+    const card = page.locator('.model-card').filter({ hasText: fixture.name })
+    await expect(card).toContainText('This model cannot be opened')
+    await expect(card.getByRole('link')).toHaveCount(0)
+    await expect(card.getByRole('button', { name: `Delete model ${fixture.name}` })).toBeEnabled()
+  } finally {
+    await deleteProject(request, fixture.id)
+  }
+})
+
 test('keeps catalog deletion cancellable and reports deletion errors', async ({ page, request }) => {
   const fixture = await createProject(request, `Angular catalog error ${Date.now()}`)
   let releaseDelete: (() => void) | undefined

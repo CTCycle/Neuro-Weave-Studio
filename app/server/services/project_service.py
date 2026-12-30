@@ -30,6 +30,7 @@ from repositories.contracts import (
 from services.errors import (
     GraphPersistenceError,
     RevisionConflictError,
+    StoredGraphError,
     UnknownNodeDefinitionError,
 )
 from services.validation_service import ValidationService
@@ -58,9 +59,8 @@ class ProjectService:
             )
             summaries: list[ProjectSummary] = []
             for item in metadata:
-                graph = graphs.get(item.id)
-                if graph is None:
-                    raise RuntimeError(f"Project {item.id} is missing graph settings")
+                stored = graphs.get(item.id)
+                graph = stored or ModelGraph()
                 summaries.append(
                     ProjectSummary(
                         id=item.id,
@@ -70,12 +70,15 @@ class ProjectService:
                         execution_backend=item.execution_backend,
                         keras_enabled=item.keras_enabled,
                         current_revision=item.current_revision,
-                        validation_status=item.validation_status,
+                        validation_status=(
+                            item.validation_status if stored else ValidationStatus.INVALID
+                        ),
                         input_count=len(input_nodes(graph, catalog)),
                         output_count=self._output_count(graph, catalog),
                         node_count=len(graph.nodes),
                         edge_count=len(graph.edges),
                         has_generated_source=generated_sources.get(item.id, False),
+                        readable=stored is not None,
                     )
                 )
         return ProjectListResponse(projects=summaries)
@@ -242,7 +245,7 @@ class ProjectService:
     def _document(uow: UnitOfWorkProtocol, metadata: ProjectMetadata) -> ProjectDocument:
         graph = uow.graphs.load(metadata.id)
         if graph is None:
-            raise RuntimeError(f"Project {metadata.id} is missing graph settings")
+            raise StoredGraphError(metadata.name)
         return ProjectDocument(
             id=metadata.id,
             name=metadata.name,

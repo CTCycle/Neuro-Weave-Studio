@@ -24,6 +24,16 @@ class GraphPersistenceError(RuntimeError):
 
 
 ###############################################################################
+class StoredGraphError(GraphPersistenceError):
+    # -------------------------------------------------------------------------
+    def __init__(self, name: str) -> None:
+        super().__init__(
+            f"The saved model '{name}' cannot be opened: its stored graph is damaged or "
+            "uses a format this version does not support. Delete it, or import an exported copy."
+        )
+
+
+###############################################################################
 class UnknownNodeDefinitionError(ValueError):
     # -------------------------------------------------------------------------
     def __init__(self, definitions: list[str]) -> None:

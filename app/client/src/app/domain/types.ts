@@ -309,6 +309,7 @@ export interface ProjectSummary {
   node_count: number
   edge_count: number
   has_generated_source: boolean
+  readable: boolean
 }
 
 export interface ValidationDiagnostic {

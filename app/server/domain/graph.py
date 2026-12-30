@@ -26,14 +26,18 @@ from domain.tensor import TensorSpec
 GRAPH_SCHEMA_VERSION = 6
 PROJECT_BUNDLE_FORMAT_VERSION = 7
 PROJECT_NAME_MAX_LENGTH = 160
+# Far above any catalog parameter, and well below what JSON serialization can store.
+PARAMETER_MAX_DEPTH = 32
 
 ProjectName = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=PROJECT_NAME_MAX_LENGTH),
 ]
 
+# Any constraint makes Pydantic reject text that cannot be encoded as UTF-8.
+UnicodeText = Annotated[str, StringConstraints(min_length=0)]
 
-###############################################################################
+
 ###############################################################################
 class Position(BaseModel):
     x: float = Field(allow_inf_nan=False)
@@ -43,9 +47,9 @@ class Position(BaseModel):
 ###############################################################################
 class NodeInstance(BaseModel):
     id: str = Field(min_length=1, max_length=120, pattern=r"^[A-Za-z][A-Za-z0-9_.-]*$")
-    definition_id: str
-    definition_version: int = Field(default=1, ge=1)
-    label: str | None = None
+    definition_id: str = Field(max_length=160)
+    definition_version: int = Field(default=1, ge=1, le=2**31 - 1)
+    label: UnicodeText | None = None
     position: Position
     parameters: dict[str, Any] = Field(default_factory=dict)
     locked: bool = False
@@ -68,10 +72,10 @@ class NodeInstance(BaseModel):
 ###############################################################################
 class EdgeInstance(BaseModel):
     id: str = Field(min_length=1, max_length=160, pattern=r"^[A-Za-z][A-Za-z0-9_.-]*$")
-    source_node_id: str
-    source_port_id: str
-    target_node_id: str
-    target_port_id: str
+    source_node_id: UnicodeText
+    source_port_id: UnicodeText
+    target_node_id: UnicodeText
+    target_port_id: UnicodeText
 
 
 ###############################################################################
@@ -159,7 +163,7 @@ class ModelConfiguration(BaseModel):
 class ExportSettings(BaseModel):
     include_comments: bool = True
     include_shape_assertions: bool = True
-    preferred_binary_format: str = "keras"
+    preferred_binary_format: UnicodeText = "keras"
 
 
 ###############################################################################
@@ -247,6 +251,7 @@ class ProjectSummary(BaseModel):
     node_count: int = Field(ge=0)
     edge_count: int = Field(ge=0)
     has_generated_source: bool = False
+    readable: bool = True
 
 
 ###############################################################################
@@ -301,24 +306,44 @@ def require_storable_graph(graph: ModelGraph) -> None:
                 raise ValueError(f"Connection '{edge.id}' references missing node '{node_id}'")
     for node in graph.nodes:
         for parameter_id, value in node.parameters.items():
-            if not _is_finite(value):
-                raise ValueError(
-                    f"Parameter '{parameter_id}' of node '{node.id}' must contain finite numbers"
-                )
-    if not _is_finite(graph.model_configuration.model_dump()):
-        raise ValueError("Model configuration must contain finite numbers")
-    if not _is_finite(graph.future_training_configuration):
-        raise ValueError("Future training configuration must contain finite numbers")
+            if problem := _storage_problem({parameter_id: value}):
+                name = parameter_id.encode(errors="replace").decode()
+                raise ValueError(f"Parameter '{name}' of node '{node.id}' {problem}")
+    if problem := _storage_problem(graph.model_configuration.model_dump()):
+        raise ValueError(f"Model configuration {problem}")
+    if problem := _storage_problem(graph.future_training_configuration):
+        raise ValueError(f"Future training configuration {problem}")
 
 
 ###############################################################################
-def _is_finite(value: Any) -> bool:
-    if isinstance(value, float):
-        return math.isfinite(value)
-    if isinstance(value, dict):
-        return all(_is_finite(item) for item in cast(dict[str, Any], value).values())
-    if isinstance(value, list):
-        return all(_is_finite(item) for item in cast(list[Any], value))
+def _storage_problem(content: dict[str, Any]) -> str | None:
+    """Return why JSON storage would refuse the content or could not read it back."""
+
+    pending: list[tuple[Any, int]] = [(content, 0)]
+    while pending:
+        value, depth = pending.pop()
+        if isinstance(value, float) and not math.isfinite(value):
+            return "must contain finite numbers"
+        if isinstance(value, str) and not _is_unicode(value):
+            return "contains invalid Unicode text"
+        if isinstance(value, dict | list):
+            if depth > PARAMETER_MAX_DEPTH:
+                return f"is nested more than {PARAMETER_MAX_DEPTH} levels deep"
+            if isinstance(value, dict):
+                mapping = cast(dict[str, Any], value)
+                pending.extend((key, depth) for key in mapping)
+                pending.extend((item, depth + 1) for item in mapping.values())
+            else:
+                pending.extend((item, depth + 1) for item in cast(list[Any], value))
+    return None
+
+
+###############################################################################
+def _is_unicode(value: str) -> bool:
+    try:
+        value.encode()
+    except UnicodeEncodeError:
+        return False
     return True
 
 

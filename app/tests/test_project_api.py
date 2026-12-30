@@ -14,7 +14,7 @@ import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import event
+from sqlalchemy import event, update
 
 from configurations.settings import Settings
 from domain.compilation_plan import CompilerObject
@@ -34,6 +34,7 @@ from domain.graph import (
 from domain.jobs import JobResponse, JobSubmitRequest, ModelExportOperation, SmokeInferenceOperation
 from domain.runtime import MemoryPolicy, RuntimeApi, WorkerConfiguration
 from repositories.graphs import GraphRepository
+from repositories.models import ProjectGraphSettingsRecord, ProjectNodeRecord
 from repositories.session import RepositoryContext
 from services.errors import GraphPersistenceError
 from services.keras_import_service import KerasImportService
@@ -1514,3 +1515,78 @@ def test_export_import_into_a_fresh_database_preserves_the_model(
     for field in ("nodes", "edges", "output_bindings", "export_settings"):
         assert saved[field] == sent[field]
     assert saved["model_configuration"]["keras"]["random_seed"] == 7
+
+
+###############################################################################
+@pytest.mark.parametrize("operation", ["create", "update", "import"])
+@pytest.mark.parametrize(
+    ("units", "problem"),
+    [
+        (json.loads("[" * 100 + "]" * 100), "is nested more than 32 levels deep"),
+        ("\ud800", "contains invalid Unicode text"),
+        ({"\ud800": 1}, "contains invalid Unicode text"),
+    ],
+    ids=["nesting", "text", "key"],
+)
+def test_content_that_cannot_be_read_back_is_never_stored(
+    client: httpx2.Client, operation: str, units: object, problem: str
+) -> None:
+    project_id, bundle = _exported_bundle(client)
+    project_url = f"/api/projects/{project_id}"
+    listed = client.get("/api/projects").json()
+    payload = cast(dict[str, Any], project_payload())
+    for graph in (payload["graph"], bundle["project"]["graph"]):
+        graph["nodes"][1]["parameters"]["units"] = units
+
+    method, url, body = {
+        "create": ("POST", "/api/projects", payload),
+        "update": ("PUT", project_url, payload | {"expected_revision": 1}),
+        "import": ("POST", "/api/projects/import", bundle),
+    }[operation]
+    # The test client cannot encode a lone surrogate; browsers send it escaped, as json.dumps does.
+    rejected = client.request(
+        method, url, content=json.dumps(body), headers={"Content-Type": "application/json"}
+    )
+
+    assert rejected.status_code == 422, rejected.text
+    message = rejected.json()["detail"][0]["msg"]
+    assert f"Parameter 'units' of node 'dense' {problem}" in message
+    assert client.get("/api/projects").json() == listed
+
+
+###############################################################################
+@pytest.mark.parametrize("damage", ["parameters", "configuration"])
+def test_a_damaged_model_does_not_hide_the_others(client: httpx2.Client, damage: str) -> None:
+    healthy = client.post("/api/projects", json=project_payload()).json()
+    damaged = client.post("/api/projects", json=project_payload() | {"name": "Damaged"}).json()
+    repository_context = cast(RepositoryContext, cast(Any, client).app.state.repository_context)
+    with repository_context.engine.begin() as connection:
+        if damage == "parameters":
+            connection.execute(
+                update(ProjectNodeRecord)
+                .where(ProjectNodeRecord.project_id == damaged["id"])
+                .values(parameters_json=["not", "a", "mapping"])
+            )
+        else:
+            connection.execute(
+                update(ProjectGraphSettingsRecord)
+                .where(ProjectGraphSettingsRecord.project_id == damaged["id"])
+                .values(model_configuration_json={"keras": {"retired_option": 1}})
+            )
+
+    listed = {item["id"]: item for item in client.get("/api/projects").json()["projects"]}
+    damaged_url = f"/api/projects/{damaged['id']}"
+    failures = [
+        client.get(damaged_url),
+        client.get(f"{damaged_url}/export"),
+        client.post(f"{damaged_url}/duplicate", json={}),
+    ]
+
+    assert listed[healthy["id"]]["readable"] is True
+    assert listed[healthy["id"]]["node_count"] == len(healthy["graph"]["nodes"])
+    assert listed[damaged["id"]]["readable"] is False
+    assert listed[damaged["id"]]["validation_status"] == "invalid"
+    for failure in failures:
+        assert failure.status_code == 409, failure.text
+        assert "'Damaged' cannot be opened" in failure.json()["detail"]
+    assert client.delete(damaged_url).status_code == 204

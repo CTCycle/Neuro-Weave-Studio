@@ -41,6 +41,7 @@ from configurations.database_config import DATABASE_CONFIG_PATH
 from configurations.runtime_config import RuntimeConfiguration, load_runtime_configuration
 from configurations.settings import Settings, get_settings
 from services.database_configuration_service import DatabaseConfigurationService
+from services.errors import StoredGraphError
 from services.runtime_controller import RuntimeController
 
 LOGGER = logging.getLogger(__name__)
@@ -242,6 +243,11 @@ async def _request_validation_error(_request: Request, exc: Exception) -> JSONRe
 
 
 ###############################################################################
+async def _stored_graph_error(_request: Request, exc: Exception) -> JSONResponse:
+    return JSONResponse({"detail": str(exc)}, status_code=409)
+
+
+###############################################################################
 def create_app(
     *,
     database_config_path: Path = DATABASE_CONFIG_PATH,
@@ -267,6 +273,7 @@ def create_app(
     application.state.sqlite_write_lock = asyncio.Lock()
     application.middleware("http")(log_api_request)
     application.add_exception_handler(RequestValidationError, _request_validation_error)
+    application.add_exception_handler(StoredGraphError, _stored_graph_error)
 
     application.include_router(health.router)
     application.include_router(metadata.router)

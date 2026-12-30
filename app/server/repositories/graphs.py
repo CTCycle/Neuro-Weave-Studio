@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from uuid import UUID
 
@@ -25,6 +26,8 @@ from repositories.models import (
     ProjectNodeRecord,
 )
 
+LOGGER = logging.getLogger(__name__)
+
 
 ###############################################################################
 class GraphRepository:
@@ -38,8 +41,27 @@ class GraphRepository:
 
     # -------------------------------------------------------------------------
     def load_many(self, project_ids: Sequence[UUID]) -> dict[UUID, ModelGraph]:
+        """Load the graphs that can be read, leaving out damaged or unsupported records."""
+
         if not project_ids:
             return {}
+        try:
+            return self._load_many(project_ids)
+        except (TypeError, ValueError):
+            if len(project_ids) > 1:
+                # Load one by one so a single damaged record does not hide the others.
+                return {
+                    key: graph
+                    for project_id in project_ids
+                    for key, graph in self.load_many([project_id]).items()
+                }
+            LOGGER.warning(
+                "Stored graph of project %s cannot be read", project_ids[0], exc_info=True
+            )
+            return {}
+
+    # -------------------------------------------------------------------------
+    def _load_many(self, project_ids: Sequence[UUID]) -> dict[UUID, ModelGraph]:
         keys = [str(project_id) for project_id in project_ids]
         settings_by_project = {
             item.project_id: item
